@@ -40,6 +40,9 @@ sealed class MainForm : Form
         """;
 
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
+    // The animated VxMovies loading screen, laid over the page until the site has loaded.
+    WebView2? splash = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
+    readonly DateTime started = DateTime.UtcNow;
     // Our own title bar in place of Windows': no title text, just VxMovies' own buttons.
     readonly TitleBar bar = new() { Dock = DockStyle.Top, BackColor = Bg };
     readonly CaptionButton minButton = new(Glyph.Minimize);
@@ -100,6 +103,8 @@ sealed class MainForm : Form
         Controls.Add(web);
         Controls.Add(bar);
         Controls.Add(hint);
+        Controls.Add(splash!);
+        splash!.BringToFront();
         hint.BringToFront();
         hintTimer.Tick += (_, _) => { hintTimer.Stop(); hint.Visible = false; };
         Resize += (_, _) =>
@@ -118,6 +123,13 @@ sealed class MainForm : Form
             env = await CoreWebView2Environment.CreateAsync(
                 null, Path.Combine(dataDir, "WebView2"),
                 new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
+            if (splash != null)
+            {
+                await splash.EnsureCoreWebView2Async(env);
+                splash.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                splash.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                splash.CoreWebView2.NavigateToString(ResourceText("loading.html"));
+            }
             await web.EnsureCoreWebView2Async(env);
         }
         catch (WebView2RuntimeNotFoundException)
@@ -157,10 +169,29 @@ sealed class MainForm : Form
             if (IsSite(core.Source)) File.WriteAllText(LastPath, core.Source);
         };
         core.WebMessageReceived += OnPageMessage;
+        core.NavigationCompleted += async (_, _) => await HideSplashAsync();
+        _ = Task.Delay(20000).ContinueWith(_ =>
+        {
+            if (!IsDisposed) BeginInvoke(new Action(async () => await HideSplashAsync()));
+        });
         core.ContextMenuRequested += OnContextMenu;
 
         var last = File.Exists(LastPath) ? File.ReadAllText(LastPath).Trim() : "";
         core.Navigate(IsSite(last) ? last : Home);
+    }
+
+    async Task HideSplashAsync()
+    {
+        var s = splash;
+        if (s == null) return;
+        splash = null;
+        // Let the logo finish its entrance and the site paint, then fade out.
+        var wait = 1900 - (int)(DateTime.UtcNow - started).TotalMilliseconds;
+        await Task.Delay(Math.Max(400, wait));
+        try { await s.ExecuteScriptAsync("document.body.classList.add('out')"); } catch (Exception) { }
+        await Task.Delay(480);
+        Controls.Remove(s);
+        s.Dispose();
     }
 
     // ---------- blocking and logos ----------

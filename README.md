@@ -25,9 +25,10 @@ Every push to `main` builds both on GitHub and publishes a release. These links 
 | --- | --- |
 | Arrows | Move the red highlight between buttons, posters and menus. Rows scroll along with it. |
 | Center | Open or press the highlighted item. On a text box it brings up the keyboard. |
-| Back | Close a pop-up, then go back a page. Press twice on the first page to exit. |
+| Back | Close a pop-up, jump back to the top if you've scrolled down, then go back a page. Press twice on the first page to exit. |
 | Play/Pause | Play or pause the video. |
 | Rewind / Fast-forward | Skip back or forward 10 seconds. |
+| Left at the left edge | Jump to the menu bar at the bottom (Home, Movies, Series, My List, Search, Settings). Up goes back to the page. |
 | Menu | Home, Reload, Back/Forward, text size, phone or computer layout, mouse pointer on/off, allow a blocked site. |
 
 While a video plays, Left and Right skip 10 seconds and Center plays or pauses. Up or Down brings up the

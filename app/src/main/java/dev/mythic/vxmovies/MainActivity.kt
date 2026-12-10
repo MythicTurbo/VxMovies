@@ -85,6 +85,9 @@ return k+','+v.currentTime+','+v.duration})"""
     private lateinit var cursor: CursorView
     private lateinit var hint: TextView
     private lateinit var progress: View
+    private var splash: WebView? = null
+    private val splashAt = SystemClock.uptimeMillis()
+    private val endSplash = Runnable { hideSplash() }
 
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
     // The VxMovies look (logos, name, colours), shared with the Windows app; see skin/skin.src.js.
@@ -148,6 +151,15 @@ return k+','+v.currentTime+','+v.duration})"""
 
         val root = FrameLayout(this)
         root.addView(stage, fill())
+        // The animated VxMovies loading screen, until the site has drawn its first page.
+        splash = WebView(this).apply {
+            setBackgroundColor(BG)
+            isFocusable = false
+            isVerticalScrollBarEnabled = false
+            loadUrl("file:///android_asset/loading.html")
+        }
+        root.addView(splash, fill())
+        stage.postDelayed(endSplash, 20000)
         root.addView(progress, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP))
         root.addView(hint, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -220,6 +232,11 @@ return k+','+v.currentTime+','+v.duration})"""
 
             override fun onPageFinished(view: WebView, url: String) {
                 applySkin(view, url)
+                if (splash != null) {
+                    // Let the logo animation finish its entrance, and the site paint, before revealing it.
+                    stage.removeCallbacks(endSplash)
+                    stage.postDelayed(endSplash, maxOf(400L, 1900L - (SystemClock.uptimeMillis() - splashAt)))
+                }
                 if (isSite(Uri.parse(url))) prefs.edit().putString("last", url).apply()
             }
 
@@ -231,6 +248,7 @@ return k+','+v.currentTime+','+v.duration})"""
 
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
+                if (splash != null) return
                 progress.animate().cancel()
                 if (newProgress >= 100) {
                     progress.scaleX = 1f
@@ -708,6 +726,16 @@ return k+','+v.currentTime+','+v.duration})"""
     }
 
     private fun dp(v: Int) = (v * density).roundToInt()
+
+    private fun hideSplash() {
+        val v = splash ?: return
+        splash = null
+        progress.alpha = 0f
+        v.animate().alpha(0f).setDuration(450).withEndAction {
+            (v.parent as? ViewGroup)?.removeView(v)
+            v.destroy()
+        }.start()
+    }
 
     private fun fill() = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 

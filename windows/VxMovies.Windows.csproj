@@ -32,6 +32,7 @@
     <EmbeddedResource Include="..\skin\logomark.svg" LogicalName="logomark.svg" />
     <EmbeddedResource Include="..\skin\wordmark.svg" LogicalName="wordmark.svg" />
     <EmbeddedResource Include="..\skin\adhosts.txt" LogicalName="adhosts.txt" />
+    <EmbeddedResource Include="..\skin\loading.html" LogicalName="loading.html" />
     <EmbeddedResource Include="vxmovies.ico" LogicalName="icon.ico" />
   </ItemGroup>
 

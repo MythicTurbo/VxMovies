@@ -83,7 +83,7 @@
   baseStyle.textContent =
     'html,body{background-color:' + BG + '}' +
     // Seasonal decorations built into the site: menu-bar lights, snowfall, snow caps, the footer's winter scene.
-    '.santa-hat,.lights,.snowfall,.eaves,svg:has(>g.bulb),span.cap>svg,[class*="xmas"],[class*="snow"]{display:none!important}' +
+    '.notice-panel,div:has(>div>.notice-panel),.santa-hat,.lights,.snowfall,.eaves,svg:has(>g.bulb),span.cap>svg,[class*="xmas"],[class*="snow"]{display:none!important}' +
     '.vx-hidden{display:none!important}' +
     // A premium, minimal background in place of the animated liquid swirl: near-black with a faint red light.
     '.liquid-bg canvas{display:none!important}' +
@@ -247,6 +247,9 @@
       var scene = grounds[gi].closest ? grounds[gi].closest('.scene') : null;
       (scene || grounds[gi].parentNode).classList.add('vx-hidden');
     }
+    // The site's "Good news!" style announcements: close them (so the site marks them seen) unshown.
+    var notices = root.querySelectorAll ? root.querySelectorAll('.notice-panel .notice-close') : [];
+    for (var ni = 0; ni < notices.length; ni++) notices[ni].click();
     var loads = root.querySelectorAll ? root.querySelectorAll('.loading-logo') : [];
     for (var k = 0; k < loads.length; k++) fixLoading(loads[k]);
     var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {

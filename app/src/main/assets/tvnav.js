@@ -39,9 +39,14 @@
     var s = document.createElement('style');
     s.id = 'vx-nav';
     s.textContent =
-      // Just an outline: no glow or filter, which make the Firestick repaint the whole poster.
-      '.vx-focus{outline:3px solid #ff3d2e!important;outline-offset:-3px!important}' +
-      'img.vx-focus,video.vx-focus,iframe.vx-focus{outline-offset:-4px!important}';
+      // A soft red ring with a gentle glow. It's drawn once per move (no animation on the glow itself),
+      // so it stays cheap on the Firestick.
+      '.vx-focus{outline:none!important;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 0 4px #ff3d2e,' +
+      '0 0 22px 4px rgba(255,61,46,.45)!important}' +
+      '.vx-soft{border-radius:10px!important}' +
+      // Posters and tiles: the ring sits on the picture (not picture + title) and the card lifts a little.
+      '.vx-lift{transform:scale(1.07)!important;transition:transform .18s cubic-bezier(.2,.8,.3,1)!important;' +
+      'z-index:5;position:relative}';
     (document.head || document.documentElement).appendChild(s);
   }
 
@@ -108,6 +113,12 @@
       // Clickable boxes with nothing in them (no words, label or picture) aren't worth stopping on.
       if (!/^(A|BUTTON|INPUT|SELECT|TEXTAREA|IFRAME|VIDEO)$/.test(el.tagName) && !el.textContent.trim() &&
           !el.getAttribute('aria-label') && !el.getAttribute('title') && !el.querySelector('img,svg,video,picture')) continue;
+      // A clickable picture with no words, like a film's title logo over the banner: Play and Info
+      // beside it do the same job, so it isn't a stop.
+      if (!/^(A|BUTTON)$/.test(el.tagName) && !el.getAttribute('role') && !el.textContent.trim() &&
+          !el.getAttribute('aria-label') && el.children.length === 1 && el.children[0].tagName === 'IMG') continue;
+      // The floating back-to-top button: Back does that on the remote.
+      if (el.classList.contains('scroll-to-top-btn')) continue;
       var r = visible(el, box);
       if (!r) continue;
       list.push({ el: el, r: r });
@@ -143,8 +154,22 @@
     if (b.width * b.height > 0.6 * a.width * a.height) { el.style.borderRadius = r; el.dataset.vxRound = '1'; }
   }
 
+  // A card whose rounded picture sits above its title: the ring goes on the picture.
+  function poster(el) {
+    var a = el.getBoundingClientRect();
+    var kids = el.querySelectorAll('div,picture,img');
+    for (var i = 0; i < kids.length && i < 12; i++) {
+      var k = kids[i], b = k.getBoundingClientRect();
+      if (b.width < a.width * 0.6 || b.height > a.height * 0.97 || b.height < a.height * 0.5) continue;
+      if (getComputedStyle(k).borderTopLeftRadius === '0px') continue;
+      return k;
+    }
+    return null;
+  }
+
   function unmark(el) {
-    el.classList.remove('vx-focus');
+    el.classList.remove('vx-focus', 'vx-lift', 'vx-soft');
+    if (el.__vxRing) { el.__vxRing.classList.remove('vx-focus'); el.__vxRing = null; }
     if (el.dataset.vxRound) { el.style.borderRadius = ''; delete el.dataset.vxRound; }
   }
 
@@ -152,8 +177,13 @@
     if (cur && cur !== el) unmark(cur);
     cur = el;
     css();
-    round(el);
-    el.classList.add('vx-focus');
+    var ring = poster(el);
+    if (ring) { el.__vxRing = ring; ring.classList.add('vx-focus'); el.classList.add('vx-lift'); }
+    else {
+      round(el);
+      el.classList.add('vx-focus');
+      if (getComputedStyle(el).borderTopLeftRadius === '0px') el.classList.add('vx-soft');
+    }
     try { el.focus({ preventScroll: true }); } catch (e) {}
     var horizontal = dir === 'left' || dir === 'right';
     el.scrollIntoView({
@@ -216,6 +246,21 @@
     return best.normal || best.fixed;
   }
 
+  // The tab bar pinned to the bottom of the screen: Left at the left edge jumps to it.
+  function tabBar(list) {
+    var bar = document.querySelector('.mobile-nav-bar');
+    var inBar = list.filter(function (c) {
+      return bar ? bar.contains(c.el) : isFixed(c.el) && c.r.top > innerHeight * 0.7;
+    });
+    if (!inBar.length) return null;
+    var here = location.pathname;
+    for (var i = 0; i < inBar.length; i++) {
+      var h = inBar[i].el.getAttribute('href');
+      if (h && (h === here || (h !== '/' && here.indexOf(h + '/') === 0))) return inBar[i].el;
+    }
+    return inBar[0].el;
+  }
+
   window.__vxNav = {
     move: function (dir, repeating) {
       if (!on) return 'off';
@@ -243,6 +288,10 @@
         return 'scrolled';
       }
       var next = pick(list, dir);
+      if (!next && dir === 'left' && !isFixed(cur) && !repeating) {
+        var tab = tabBar(list);
+        if (tab) { mark(tab, 'left', false); return 'ok'; }
+      }
       if (next) { mark(next, dir, repeating); return 'ok'; }
       if (dir === 'up' || dir === 'down') {
         scrollBy({ top: (dir === 'up' ? -1 : 1) * innerHeight * 0.6, behavior: repeating ? 'auto' : 'smooth' });
@@ -280,6 +329,13 @@
         return 'handled';
       }
       if (player() && alive() && Date.now() - lastKey < IDLE) { drop(); lastKey = 0; return 'handled'; }
+      // Down the page: Back goes to the top first, with the highlight on the first thing there.
+      if (!player() && scrollY > innerHeight * 0.8) {
+        drop();
+        scrollTo(0, 0);
+        setTimeout(function () { var s = start(candidates()); if (s) mark(s, 'down', true); }, 60);
+        return 'handled';
+      }
       return 'no';
     },
 
