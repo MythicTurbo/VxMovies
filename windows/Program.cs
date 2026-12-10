@@ -9,12 +9,14 @@ namespace VxMovies;
 static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
         // Left behind by the last update.
         try { File.Delete(Environment.ProcessPath + ".old"); } catch (Exception) { }
-        Application.Run(new MainForm());
+        // Any downloaded copy installs (or updates) the one in Programs and opens that instead.
+        if (!Installer.Run(args)) return;
+        Application.Run(new MainForm(args.Contains("--installed")));
     }
 }
 
@@ -128,8 +130,11 @@ sealed class MainForm : Form
     }
     string AllowedPath => Path.Combine(dataDir, "allowed.txt");
 
-    public MainForm()
+    readonly bool justInstalled;
+
+    public MainForm(bool justInstalled = false)
     {
+        this.justInstalled = justInstalled;
         Text = "VxMovies";
         BackColor = Bg;
         Icon = new Icon(Resource("icon.ico"));
@@ -265,6 +270,7 @@ sealed class MainForm : Form
         await Task.Delay(480);
         Controls.Remove(s);
         s.Dispose();
+        if (justInstalled) ShowHint("VxMovies is installed: open it from Start or the desktop from now on", 7000);
         await Task.Delay(2500);
         await CheckForUpdateAsync();
     }
@@ -484,8 +490,9 @@ sealed class MainForm : Form
         }
     }
 
-    void ShowHint(string text)
+    void ShowHint(string text, int ms = 2500)
     {
+        hintTimer.Interval = ms;
         hint.Text = text;
         hint.Visible = true;
         PlaceHint();

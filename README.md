@@ -63,4 +63,5 @@ Shared by both apps:
 - **Updates:** when a new version is out, the app offers it when it opens. On the Firestick, allow VxMovies to install apps the first time; after that it's one click. The PC app downloads the new VxMovies.exe, swaps it in and restarts.
 - **Continue watching:** if you were part-way through something, a card offers to resume it when the app opens.
 - **Next episode:** near the end of an episode, the highlight jumps to Next Episode, so one press plays it.
+- **PC install:** VxMovies.exe installs itself the first time you open it (Start menu, desktop shortcut, and Installed apps for uninstalling). Opening any downloaded copy later just updates that one installed app.
 - **PC:** the window keeps its size and place, F11 is full screen, and the keyboard's media keys play, pause and skip.
