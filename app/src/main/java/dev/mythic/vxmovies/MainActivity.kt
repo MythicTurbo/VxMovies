@@ -123,7 +123,7 @@ return k+','+v.currentTime+','+v.duration})"""
     private val endSplash = Runnable { hideSplash() }
     private var splashWaiting = false
     private var webGone = false
-    private var updateChecked = false
+    private var lastUpdateCheck = 0L
 
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
     // The VxMovies look (logos, name, colours), shared with the Windows app; see skin/skin.src.js.
@@ -201,7 +201,7 @@ return k+','+v.currentTime+','+v.duration})"""
             isVerticalScrollBarEnabled = false
             webViewClient = object : WebViewClient() {
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    if (splash === view) splash = null
+                    if (splash === view) { splash = null; maybeCheckForUpdate() }
                     (view.parent as? ViewGroup)?.removeView(view)
                     view.destroy()
                     return true
@@ -1112,7 +1112,19 @@ return k+','+v.currentTime+','+v.duration})"""
         return false
     }
 
-    /** Asks GitHub once per launch whether there's a newer VxMovies, and offers it. */
+    /**
+     * Checks for a newer VxMovies each time the app is opened. TVs and phones keep the app running in
+     * the background, so opening it from the home screen only resumes it: the check runs on resume too,
+     * at most every 10 minutes, and never while the update box is already up.
+     */
+    private fun maybeCheckForUpdate() {
+        val now = SystemClock.uptimeMillis()
+        if (updateDialog != null || installWaiting || (lastUpdateCheck != 0L && now - lastUpdateCheck < 10 * 60 * 1000)) return
+        lastUpdateCheck = now
+        stage.postDelayed({ if (!isFinishing && updateDialog == null) checkForUpdate() }, 2500)
+    }
+
+    /** Asks GitHub whether there's a newer VxMovies, and offers it. */
     private fun checkForUpdate() {
         Thread {
             try {
@@ -1134,12 +1146,14 @@ return k+','+v.currentTime+','+v.duration})"""
                     runOnUiThread { if (!isFinishing) offerUpdate(update) }
                 }
             } catch (e: Exception) {
-                // No internet or GitHub unreachable: try again next time.
+                // No internet or GitHub unreachable: try again the next time the app is opened.
+                runOnUiThread { lastUpdateCheck = 0L }
             }
         }.start()
     }
 
     private fun offerUpdate(update: Update) {
+        if (updateDialog != null) return
         pendingUpdate = update
         val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         val box = LinearLayout(this).apply {
@@ -1299,7 +1313,7 @@ return k+','+v.currentTime+','+v.duration})"""
     private fun hideSplash() {
         val v = splash ?: return
         splash = null
-        if (!updateChecked) { updateChecked = true; stage.postDelayed({ checkForUpdate() }, 2500) }
+        maybeCheckForUpdate()
         progress.alpha = 0f
         v.animate().alpha(0f).setDuration(450).withEndAction {
             (v.parent as? ViewGroup)?.removeView(v)
@@ -1326,6 +1340,7 @@ return k+','+v.currentTime+','+v.duration})"""
         super.onResume()
         web.onResume()
         if (installWaiting && canInstall()) { installWaiting = false; pendingUpdate?.let { downloadUpdate(it) } }
+        else if (splash == null && !installWaiting) maybeCheckForUpdate()
     }
 
     /** Android says memory is short: let go of the page's picture cache before it has to close the page. */
