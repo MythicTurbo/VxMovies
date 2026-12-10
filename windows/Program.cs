@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -39,6 +40,11 @@ sealed class MainForm : Form
         """;
 
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
+    // Our own title bar in place of Windows': no title text, just VxMovies' own buttons.
+    readonly TitleBar bar = new() { Dock = DockStyle.Top, BackColor = Bg };
+    readonly CaptionButton minButton = new(Glyph.Minimize);
+    readonly CaptionButton maxButton = new(Glyph.Maximize);
+    readonly CaptionButton closeButton = new(Glyph.Close);
     readonly Label hint = new()
     {
         AutoSize = true,
@@ -83,11 +89,25 @@ sealed class MainForm : Form
             ? File.ReadAllLines(AllowedPath).Select(l => l.Trim()).Where(l => l.Length > 0).ToHashSet()
             : new HashSet<string>();
 
+        minButton.Click += (_, _) => WindowState = FormWindowState.Minimized;
+        maxButton.Click += (_, _) =>
+            WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+        closeButton.Click += (_, _) => Close();
+        bar.Controls.Add(minButton);
+        bar.Controls.Add(maxButton);
+        bar.Controls.Add(closeButton);
+
         Controls.Add(web);
+        Controls.Add(bar);
         Controls.Add(hint);
         hint.BringToFront();
         hintTimer.Tick += (_, _) => { hintTimer.Stop(); hint.Visible = false; };
-        Resize += (_, _) => PlaceHint();
+        Resize += (_, _) =>
+        {
+            maxButton.Glyph = WindowState == FormWindowState.Maximized ? Glyph.Restore : Glyph.Maximize;
+            PlaceHint();
+        };
+        SizeBar();
         Load += async (_, _) => await StartAsync();
     }
 
@@ -132,11 +152,6 @@ sealed class MainForm : Form
         core.NewWindowRequested += OnNewWindow;
         core.NavigationStarting += OnNavigationStarting;
         core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
-        core.DocumentTitleChanged += (_, _) =>
-        {
-            var t = core.DocumentTitle;
-            Text = string.IsNullOrWhiteSpace(t) || t.Contains("cinejoy", StringComparison.OrdinalIgnoreCase) ? "VxMovies" : t;
-        };
         core.SourceChanged += (_, _) =>
         {
             if (IsSite(core.Source)) File.WriteAllText(LastPath, core.Source);
@@ -265,12 +280,14 @@ sealed class MainForm : Form
             savedState = WindowState;
             if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
             savedBounds = Bounds;
+            bar.Visible = false;
             FormBorderStyle = FormBorderStyle.None;
             Bounds = Screen.FromControl(this).Bounds;
         }
         else
         {
             FormBorderStyle = FormBorderStyle.Sizable;
+            bar.Visible = true;
             Bounds = savedBounds;
             WindowState = savedState;
         }
@@ -289,7 +306,75 @@ sealed class MainForm : Form
     void PlaceHint()
     {
         hint.Left = Math.Max(0, (ClientSize.Width - hint.Width) / 2);
-        hint.Top = 24;
+        hint.Top = (bar.Visible ? bar.Height : 0) + 16;
+    }
+
+    // ---------- custom title bar ----------
+    // Windows still treats the window as a normal one (snap, edge resizing, shadow, rounded corners),
+    // but the strip it would draw its title bar in now belongs to the app.
+
+    const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84;
+    const int HTCLIENT = 1, HTCAPTION = 2, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14;
+
+    int Px(int px) => (int)Math.Round(px * DeviceDpi / 96.0);
+
+    void SizeBar()
+    {
+        bar.Height = Px(32);
+        foreach (var b in new[] { minButton, maxButton, closeButton }) b.Width = Px(46);
+        PlaceHint();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        SizeBar();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        SizeBar();
+        int dark = 1, border = 0x00302A2A; // COLORREF 0x00BBGGRR: #2A2A30
+        Native.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));   // dark frame
+        Native.DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int)); // thin border colour (Windows 11)
+        Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020); // re-measure the frame
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        var custom = FormBorderStyle != FormBorderStyle.None;
+        if (custom && m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+        {
+            // Keep Windows' side and bottom borders (they're the invisible resize edges) but drop its title bar.
+            var before = Marshal.PtrToStructure<Native.RECT>(m.LParam);
+            base.WndProc(ref m);
+            var after = Marshal.PtrToStructure<Native.RECT>(m.LParam);
+            after.Top = before.Top + (Native.IsZoomed(m.HWnd) ? FrameThickness() : 0);
+            Marshal.StructureToPtr(after, m.LParam, false);
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        if (custom && m.Msg == WM_NCHITTEST)
+        {
+            base.WndProc(ref m);
+            if (m.Result != (IntPtr)HTCLIENT) return;
+            var lp = m.LParam.ToInt64();
+            var pt = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+            var edge = Px(5);
+            if (!Native.IsZoomed(m.HWnd) && pt.Y < edge)
+                m.Result = (IntPtr)(pt.X < edge * 2 ? HTTOPLEFT : pt.X >= ClientSize.Width - edge * 2 ? HTTOPRIGHT : HTTOP);
+            else if (bar.Visible && pt.Y < bar.Height)
+                m.Result = (IntPtr)HTCAPTION; // drag, double-click to maximize, snap, right-click menu
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    int FrameThickness()
+    {
+        var dpi = (uint)DeviceDpi;
+        return Native.GetSystemMetricsForDpi(33, dpi) + Native.GetSystemMetricsForDpi(92, dpi); // SM_CYFRAME + SM_CXPADDEDBORDER
     }
 
     // ---------- embedded files ----------
@@ -309,4 +394,102 @@ sealed class MainForm : Form
         using var reader = new StreamReader(Resource(name));
         return reader.ReadToEnd();
     }
+}
+
+/// <summary>The title bar strip: lets mouse events through to the window so Windows handles dragging.</summary>
+sealed class TitleBar : Panel
+{
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x84) { m.Result = (IntPtr)(-1); return; } // WM_NCHITTEST -> HTTRANSPARENT
+        base.WndProc(ref m);
+    }
+}
+
+enum Glyph { Minimize, Maximize, Restore, Close }
+
+/// <summary>A minimize, maximize/restore or close button drawn in the VxMovies style.</summary>
+sealed class CaptionButton : Control
+{
+    static readonly Color Ink = Color.FromArgb(244, 242, 238);
+    static readonly Color Red = Color.FromArgb(255, 61, 46);
+    Glyph glyph;
+    bool hover, down;
+
+    public CaptionButton(Glyph glyph)
+    {
+        this.glyph = glyph;
+        Dock = DockStyle.Right;
+        TabStop = false;
+        Cursor = Cursors.Default;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+    }
+
+    public Glyph Glyph
+    {
+        get => glyph;
+        set { if (glyph != value) { glyph = value; Invalidate(); } }
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var back = Parent?.BackColor ?? Color.Black;
+        g.Clear(back);
+        var close = glyph == Glyph.Close;
+        if (hover)
+        {
+            using var fill = new SolidBrush(close
+                ? (down ? Color.FromArgb(214, 48, 36) : Red)
+                : Color.FromArgb(down ? 22 : 14, 255, 255, 255));
+            g.FillRectangle(fill, ClientRectangle);
+        }
+
+        var k = DeviceDpi / 96f;
+        var size = (int)Math.Round(10 * k);
+        var x = (Width - size) / 2;
+        var y = (Height - size) / 2;
+        var ink = hover ? Color.White : Color.FromArgb(185, Ink);
+        using var pen = new Pen(ink, Math.Max(1f, (float)Math.Round(k)));
+
+        switch (glyph)
+        {
+            case Glyph.Minimize:
+                g.DrawLine(pen, x, y + size / 2, x + size, y + size / 2);
+                break;
+            case Glyph.Maximize:
+                g.DrawRectangle(pen, x, y, size, size);
+                break;
+            case Glyph.Restore:
+                var o = (int)Math.Round(2 * k);
+                g.DrawRectangle(pen, x, y + o, size - o, size - o);
+                g.DrawLines(pen, new[] { new Point(x + o, y + o), new Point(x + o, y), new Point(x + size, y),
+                                         new Point(x + size, y + size - o), new Point(x + size - o, y + size - o) });
+                break;
+            case Glyph.Close:
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.DrawLine(pen, x, y, x + size, y + size);
+                g.DrawLine(pen, x + size, y, x, y + size);
+                break;
+        }
+    }
+}
+
+static class Native
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern int GetSystemMetricsForDpi(int index, uint dpi);
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hWnd, int attr, ref int value, int size);
 }
