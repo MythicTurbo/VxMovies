@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>VxMovies</AssemblyName>
+    <RootNamespace>VxMovies</RootNamespace>
+    <ApplicationIcon>vxmovies.ico</ApplicationIcon>
+    <Product>VxMovies</Product>
+    <Version>1.0.0</Version>
+
+    <!-- One VxMovies.exe that runs on any 64-bit Windows 10/11 PC without installing .NET. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+
+  <!-- The skin, logos and ad list are shared with the Android app. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\skin\skin.js" LogicalName="skin.js" />
+    <EmbeddedResource Include="..\skin\logomark.svg" LogicalName="logomark.svg" />
+    <EmbeddedResource Include="..\skin\wordmark.svg" LogicalName="wordmark.svg" />
+    <EmbeddedResource Include="..\skin\adhosts.txt" LogicalName="adhosts.txt" />
+    <EmbeddedResource Include="vxmovies.ico" LogicalName="icon.ico" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+
+# Windows build output
+windows/bin/
+windows/obj/
+out/
