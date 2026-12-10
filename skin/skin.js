@@ -290,11 +290,8 @@
       for (var i = 0; i < muts.length; i++) {
         var m = muts[i];
         if (m.type === 'attributes') {
-          if (m.target === document.documentElement && m.attributeName === 'style') applyTheme();
-          else {
-            if (m.target.tagName === 'IMG') fixImg(m.target);
-            fixAttrs(m.target);
-          }
+          if (m.target.tagName === 'IMG') fixImg(m.target);
+          fixAttrs(m.target);
           continue;
         }
         if (m.type === 'characterData') { fixText(m.target); continue; }
@@ -311,8 +308,12 @@
       if (restyle) soon();
     }).observe(document.documentElement, {
       subtree: true, childList: true, characterData: true,
-      attributes: true, attributeFilter: ['style', 'src', 'href', 'title', 'alt', 'aria-label', 'placeholder']
+      // Not 'style': players and sliders rewrite inline styles many times a second, and watching
+      // those everywhere would slow the page down for nothing.
+      attributes: true, attributeFilter: ['src', 'href', 'title', 'alt', 'aria-label', 'placeholder']
     });
+    // The theme colours live in <html style>: watch just that one element's style.
+    new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
 
     // Lazy route styles can finish loading without a DOM change we see; catch up a few times.
     var tries = 0, t = setInterval(function () { soon(); if (++tries > 10) clearInterval(t); }, 1500);

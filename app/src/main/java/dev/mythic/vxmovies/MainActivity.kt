@@ -180,7 +180,12 @@ return k+','+v.currentTime+','+v.duration})"""
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             textZoom = prefs.getInt("textZoom", 100)
             if (prefs.getBoolean("desktop", isTv)) userAgentString = DESKTOP_UA
+            // Draw the page just past the screen edges ahead of time, so scrolling doesn't stutter.
+            if (Build.VERSION.SDK_INT >= 23) offscreenPreRaster = true
         }
+        // No scroll bars to fade in and out on every move.
+        web.isVerticalScrollBarEnabled = false
+        web.isHorizontalScrollBarEnabled = false
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 

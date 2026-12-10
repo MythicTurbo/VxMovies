@@ -33,6 +33,10 @@ Every push to `main` builds both on GitHub and publishes a release. These links 
 While a video plays, Left and Right skip 10 seconds and Center plays or pauses. Up or Down brings up the
 player's buttons (subtitles, servers, full screen) to move between; Back or a few seconds' rest puts them away.
 
+For speed on the Firestick, the app switches on the site's own Reduce motion setting the first time it runs
+(no blur effects, animations, snowfall or trailers playing behind the home page). It can be turned back on in
+the site's settings.
+
 If something can't be reached with the highlight, turn on the mouse pointer from the Menu button: the arrows then
 move a pointer (hold to go faster, push against an edge to scroll) and Center clicks.
 

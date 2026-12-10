@@ -4,6 +4,21 @@
 (function () {
   if (window.top !== window || window.__vxNav) return;
 
+  // Firestick speed: the site's own "reduce motion" setting turns off its blur effects, animations
+  // and snowfall, and trailers stop playing behind the home page. Set once, before the site starts;
+  // if it's switched back on in the site's settings later, that choice stays.
+  if (/(^|\.)cinejoy\.pk$/i.test(location.hostname)) {
+    try {
+      if (!localStorage.getItem('vx_tv_fast')) {
+        var saved = JSON.parse(localStorage.getItem('cinejoy_settings') || '{}') || {};
+        saved.reduceMotion = true;
+        saved.trailersEnabled = false;
+        localStorage.setItem('cinejoy_settings', JSON.stringify(saved));
+        localStorage.setItem('vx_tv_fast', '1');
+      }
+    } catch (e) {}
+  }
+
   var SELECTOR = [
     'a[href]', 'button', 'input:not([type=hidden])', 'select', 'textarea', 'summary', 'iframe', 'video',
     '[role=button]', '[role=link]', '[role=tab]', '[role=menuitem]', '[role=option]', '[role=checkbox]',
@@ -24,15 +39,14 @@
     var s = document.createElement('style');
     s.id = 'vx-nav';
     s.textContent =
-      '.vx-focus{outline:3px solid #ff3d2e!important;outline-offset:-3px!important;' +
-      'box-shadow:inset 0 0 0 1px rgba(0,0,0,.35),0 0 22px rgba(255,61,46,.35)!important;' +
-      'filter:brightness(1.12);transition:outline-color .12s,filter .12s}' +
+      // Just an outline: no glow or filter, which make the Firestick repaint the whole poster.
+      '.vx-focus{outline:3px solid #ff3d2e!important;outline-offset:-3px!important}' +
       'img.vx-focus,video.vx-focus,iframe.vx-focus{outline-offset:-4px!important}';
     (document.head || document.documentElement).appendChild(s);
   }
 
-  function visible(el) {
-    var r = el.getBoundingClientRect();
+  function visible(el, r) {
+    r = r || el.getBoundingClientRect();
     if (r.width < 6 || r.height < 6) return null;
     var st = getComputedStyle(el);
     if (st.visibility === 'hidden' || st.pointerEvents === 'none' || parseFloat(st.opacity) < 0.05) return null;
@@ -84,13 +98,17 @@
     var root = scope(), list = [], els = root.querySelectorAll(SELECTOR), video = player();
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
-      if (el.closest('#vx-nav')) continue;
+      // Only what's within a couple of screens of here: far-off rows can't be the next stop, and
+      // skipping them keeps each press quick on long pages.
+      var box = el.getBoundingClientRect();
+      if (box.bottom < -2 * innerHeight || box.top > 3 * innerHeight) continue;
+      if (box.width < 6 || box.height < 6) continue;
       // In the player, the picture itself and the seek bar aren't stops: left and right skip instead.
       if (video && (el === video || /progress|seek|volume/i.test(String(el.className) + ' ' + (el.getAttribute('aria-label') || '')))) continue;
       // Clickable boxes with nothing in them (no words, label or picture) aren't worth stopping on.
       if (!/^(A|BUTTON|INPUT|SELECT|TEXTAREA|IFRAME|VIDEO)$/.test(el.tagName) && !el.textContent.trim() &&
           !el.getAttribute('aria-label') && !el.getAttribute('title') && !el.querySelector('img,svg,video,picture')) continue;
-      var r = visible(el);
+      var r = visible(el, box);
       if (!r) continue;
       list.push({ el: el, r: r });
     }
