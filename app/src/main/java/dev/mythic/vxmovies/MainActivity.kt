@@ -163,6 +163,11 @@ return k+','+v.currentTime+','+v.duration})"""
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        // With ADB debugging switched on in the device's developer options (and only then), the page
+        // can be inspected from a computer's Chrome (chrome://inspect), to find out why something
+        // misbehaves on one Firestick. Off for everyone else.
+        val adbOn = try { Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1 } catch (e: Exception) { false }
+        WebView.setWebContentsDebuggingEnabled(adbOn)
         web = WebView(this)
         web.setBackgroundColor(BG)
         fullscreenHolder = FrameLayout(this).apply {

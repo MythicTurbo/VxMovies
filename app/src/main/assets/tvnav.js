@@ -52,6 +52,8 @@
       // On the TV: no bottom tab bar or back-to-top button (the VxMovies menu and Back do those jobs),
       // and none of the site's own focus boxes next to the red highlight.
       'html[data-vx-tv] .mobile-nav-bar,html[data-vx-tv] .scroll-to-top-btn{display:none!important}' +
+      // The app already fills the TV, so the player's Fullscreen button does nothing useful there.
+      'html[data-vx-tv] .player-root button[aria-label="Fullscreen"],html[data-vx-tv] .player-root button[aria-label="Exit Fullscreen"]{display:none!important}' +
       'html[data-vx-tv] :focus:not(.vx-focus),html[data-vx-tv] :focus-visible:not(.vx-focus){outline:none!important}';
     (document.head || document.documentElement).appendChild(s);
   }
@@ -139,6 +141,8 @@
       var box = el.getBoundingClientRect();
       if (box.bottom < -2 * innerHeight || box.top > 3 * innerHeight) continue;
       if (box.width < 6 || box.height < 6) continue;
+      // Drag handles (like the reorder grips in the player's server list) need a mouse.
+      if (/^(reorder|drag)\b/i.test(el.getAttribute('aria-label') || '')) continue;
       // In the player, the picture itself and the volume aren't stops; the seek bar is (Left and Right scrub it).
       if (video && (el === video || (!isBar(el) && /progress|seek|volume/i.test(String(el.className) + ' ' + (el.getAttribute('aria-label') || ''))))) continue;
       // Clickable boxes with nothing in them (no words, label or picture) aren't worth stopping on.
@@ -206,6 +210,102 @@
     if (el.dataset.vxRound) { el.style.borderRadius = ''; delete el.dataset.vxRound; }
   }
 
+  // ---------- gliding ----------
+  // The browser's smooth scroll starts from a standstill every time, so quick presses made the page
+  // stop and lurch on each one. A glide is a spring instead: press again and it just moves its
+  // destination, keeping its speed, then settles without bouncing.
+  var glides = [], glideFrame = 0, glideTime = 0;
+
+  function scroller(el, axis) {
+    for (var p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      var st = getComputedStyle(p), ov = axis === 'x' ? st.overflowX : st.overflowY;
+      if ((ov === 'auto' || ov === 'scroll') &&
+          (axis === 'x' ? p.scrollWidth > p.clientWidth + 1 : p.scrollHeight > p.clientHeight + 1)) return p;
+    }
+    return null; // the page itself
+  }
+
+  function scrollPos(sc, axis) {
+    return sc ? (axis === 'x' ? sc.scrollLeft : sc.scrollTop) : (axis === 'x' ? scrollX : scrollY);
+  }
+
+  function setScroll(sc, axis, v) {
+    if (sc) { if (axis === 'x') sc.scrollLeft = v; else sc.scrollTop = v; }
+    else if (axis === 'x') scrollTo(v, scrollY);
+    else scrollTo(scrollX, v);
+  }
+
+  function glideTo(sc, axis, to, instant) {
+    var d = document.scrollingElement || document.documentElement;
+    var max = sc ? (axis === 'x' ? sc.scrollWidth - sc.clientWidth : sc.scrollHeight - sc.clientHeight)
+                 : (axis === 'x' ? d.scrollWidth - innerWidth : d.scrollHeight - innerHeight);
+    to = Math.max(0, Math.min(max, to));
+    var g = null;
+    for (var i = 0; i < glides.length; i++) if (glides[i].sc === sc && glides[i].axis === axis) g = glides[i];
+    if (instant) {
+      if (g) glides.splice(glides.indexOf(g), 1);
+      setScroll(sc, axis, Math.round(to));
+      return;
+    }
+    if (!g) { g = { sc: sc, axis: axis, pos: scrollPos(sc, axis), v: 0 }; glides.push(g); }
+    g.to = to;
+    if (!glideFrame) { glideTime = performance.now(); glideFrame = requestAnimationFrame(glideStep); }
+  }
+
+  // Where a glide on this scroller is heading (or where it is now, if it's still).
+  function glideTarget(sc, axis) {
+    for (var i = 0; i < glides.length; i++) if (glides[i].sc === sc && glides[i].axis === axis) return glides[i].to;
+    return scrollPos(sc, axis);
+  }
+
+  function glideStep(now) {
+    var dt = Math.min(64, Math.max(1, now - glideTime)) / 1000;
+    glideTime = now;
+    var w = 20; // stiffness: settles in about a quarter of a second
+    for (var i = glides.length - 1; i >= 0; i--) {
+      var g = glides[i];
+      // Something else moved it (a finger, the mouse wheel, the site): let go.
+      if (Math.abs(scrollPos(g.sc, g.axis) - Math.round(g.pos)) > 2) { glides.splice(i, 1); continue; }
+      // A critically damped spring, in small steps so a slow frame can't overshoot.
+      for (var t = dt; t > 0; t -= 0.008) {
+        var h = Math.min(0.008, t);
+        g.v += (w * w * (g.to - g.pos) - 2 * w * g.v) * h;
+        g.pos += g.v * h;
+      }
+      if (Math.abs(g.to - g.pos) < 0.6 && Math.abs(g.v) < 20) { g.pos = g.to; glides.splice(i, 1); }
+      setScroll(g.sc, g.axis, Math.round(g.pos));
+    }
+    glideFrame = glides.length ? requestAnimationFrame(glideStep) : 0;
+  }
+
+  function stopGlides() {
+    glides = [];
+    if (glideFrame) { cancelAnimationFrame(glideFrame); glideFrame = 0; }
+  }
+
+  // Brings el into view: centred along the way it moved, just enough the other way.
+  function pinned(el) {
+    for (var p = el; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return true;
+    return false;
+  }
+
+  function reveal(el, horizontal, instant) {
+    var stuck = pinned(el);
+    ['x', 'y'].forEach(function (axis) {
+      var sc = scroller(el, axis), r = el.getBoundingClientRect();
+      if (!sc && stuck) return; // on a bar pinned to the screen: the page needn't move
+      var box = sc ? sc.getBoundingClientRect() : null;
+      var lo = axis === 'x' ? (box ? box.left + sc.clientLeft : 0) : (box ? box.top + sc.clientTop : 0);
+      var size = axis === 'x' ? (sc ? sc.clientWidth : innerWidth) : (sc ? sc.clientHeight : innerHeight);
+      var a = axis === 'x' ? r.left : r.top, b = axis === 'x' ? r.right : r.bottom;
+      var now = scrollPos(sc, axis), delta = 0;
+      if ((axis === 'x') === horizontal) delta = (a + b) / 2 - (lo + size / 2);
+      else if (b - a > size || a < lo) delta = a - lo;
+      else if (b > lo + size) delta = b - (lo + size);
+      if (Math.abs(delta) >= 1 || glides.some(function (g) { return g.sc === sc && g.axis === axis; })) glideTo(sc, axis, now + delta, instant);
+    });
+  }
+
   function mark(el, dir, repeating) {
     if (cur && cur !== el) unmark(cur);
     cur = el;
@@ -221,12 +321,8 @@
       if (w < innerWidth * 0.4 && !TYPED.test(el.tagName)) el.classList.add('vx-press');
     }
     try { el.focus({ preventScroll: true }); } catch (e) {}
-    var horizontal = dir === 'left' || dir === 'right';
-    el.scrollIntoView({
-      behavior: repeating ? 'auto' : 'smooth',
-      block: horizontal ? 'nearest' : 'center',
-      inline: horizontal ? 'center' : 'nearest'
-    });
+    // Held down or tapped quickly, the glide just follows: the page keeps sliding instead of jumping.
+    reveal(el, dir === 'left' || dir === 'right', false);
   }
 
   function alive() {
@@ -243,6 +339,9 @@
   }
 
   // Where the highlight starts: a Play or Watch button on screen if there is one, else the middle.
+  var lastPress = null; // the last thing OK pressed outside a panel: Back presses it again to shut one it opened
+  var BACKISH = '.menu-back-btn,[class*="back-btn"],[aria-label="back" i],[aria-label="go back" i]';
+
   function start(list) {
     var cx = innerWidth / 2, cy = innerHeight * 0.45, best = null, bd = Infinity, popup = scope() !== document;
     list.forEach(function (c) {
@@ -250,10 +349,17 @@
       // Fixed bars are only a last resort, except in a pop-up, where everything is fixed.
       if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || (!popup && isFixed(c.el))) return;
       var label = (c.el.getAttribute('aria-label') || c.el.textContent || '').trim();
-      var play = label.length < 30 && /^(play|watch|resume|continue)\b/i.test(label);
+      var play = label.length < 30 && /^(play|watch(?! party)|resume|continue)\b/i.test(label);
       // In a pop-up with a box to fill in (like the account number), start there.
-      var field = popup && /^(INPUT|TEXTAREA)$/.test(c.el.tagName) && !!c.el.placeholder;
+      var field = popup && /^(INPUT|TEXTAREA)$/.test(c.el.tagName) && !!c.el.placeholder && !/search/i.test(c.el.placeholder);
       var d = Math.hypot(r.left + r.width / 2 - cx, r.top + r.height / 2 - cy) - (play || field ? 100000 : 0);
+      if (popup && !play && !field) {
+        // Panels (like the player's Settings) read from the top: start on the option that's ticked,
+        // else the first thing, never the panel's own back or close button.
+        d = r.top * 4 + r.left;
+        if (c.el.matches('.selected,[aria-checked=true],[aria-selected=true]')) d -= 90000;
+        if (c.el.matches(BACKISH) || /^(close|cancel)$/i.test(label)) d += 50000;
+      }
       if (d < bd) { bd = d; best = c.el; }
     });
     if (!best && list.length) best = list[0].el;
@@ -440,6 +546,8 @@
       var now = Date.now(), idle = now - lastKey > IDLE;
       lastKey = now;
       var video = player();
+      // A panel open over the player (Settings, Subtitles, Episodes...): the arrows move inside it.
+      if (video && scope() !== document) { wake(video); video = null; }
       if (video) {
         var bar = seekBar(), sideways = dir === 'left' || dir === 'right';
         // Watching, or on the seek bar: Left and Right scrub.
@@ -453,9 +561,11 @@
         }
         if (scrub) commit();
         // Down from the seek bar: Play/Pause, at the start of the buttons row, as the big apps do.
+        // Only when it is in that row: on the TV layout it sits big in the middle, above the bar,
+        // and Down goes to the row of buttons under the bar instead.
         if (dir === 'down' && isBar(alive()) && !idle) {
           var pp = playButton();
-          if (pp) { wake(video); mark(pp, dir, false); paintBar(); return 'ok'; }
+          if (pp && pp.getBoundingClientRect().top >= cur.getBoundingClientRect().bottom - 2) { wake(video); mark(pp, dir, false); paintBar(); return 'ok'; }
         }
         // Watching: any other press brings up the controls, with the seek bar picked
         // (or Play/Pause, coming back from the paused screen).
@@ -475,13 +585,13 @@
       if (!alive()) {
         var first = start(list);
         if (first) { mark(first, 'down', false); return 'ok'; }
-        scrollBy({ top: (dir === 'up' ? -1 : dir === 'down' ? 1 : 0) * innerHeight * 0.6, behavior: 'smooth' });
+        if (dir === 'up' || dir === 'down') glideTo(null, 'y', glideTarget(null, 'y') + (dir === 'up' ? -1 : 1) * innerHeight * 0.6, false);
         return 'scrolled';
       }
       var next = pick(list, dir);
       if (next) { mark(next, dir, repeating); return 'ok'; }
       if (dir === 'up' || dir === 'down') {
-        scrollBy({ top: (dir === 'up' ? -1 : 1) * innerHeight * 0.6, behavior: repeating ? 'auto' : 'smooth' });
+        glideTo(null, 'y', glideTarget(null, 'y') + (dir === 'up' ? -1 : 1) * innerHeight * 0.6, false);
         return 'scrolled';
       }
       return 'edge';
@@ -493,6 +603,8 @@
       var idle = Date.now() - lastKey > IDLE;
       lastKey = Date.now();
       var video = player();
+      // A panel open over the player: OK presses what's highlighted in it.
+      if (video && scope() !== document) { wake(video); video = null; }
       if (video) {
         // Scrubbing: OK jumps there now.
         if (scrub) { commit(); return 'done'; }
@@ -513,6 +625,7 @@
       if (TYPED.test(el.tagName) || el.isContentEditable) {
         return ((r.left + r.width / 2) / innerWidth).toFixed(4) + ',' + ((r.top + r.height / 2) / innerHeight).toFixed(4);
       }
+      if (scope() === document) lastPress = el; // pressed outside any panel: it may open one
       el.click();
       return 'done';
     },
@@ -526,6 +639,9 @@
       // The preview card closes when the mouse moves off it, which the app does.
       if (pop !== document && pop === previewCard()) { drop(); return 'unhover'; }
       if (pop !== document) {
+        // A panel inside a panel (Settings, then Subtitles): Back goes up one level first.
+        var up = [].filter.call(pop.querySelectorAll(BACKISH), visible)[0];
+        if (up) { drop(); up.click(); return 'handled'; }
         ['keydown', 'keyup'].forEach(function (t) {
           document.dispatchEvent(new KeyboardEvent(t, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
         });
@@ -533,7 +649,12 @@
         // Not every pop-up closes on Escape: then press its own close button.
         setTimeout(function () {
           if (!pop.isConnected || scope() !== pop) return;
-          var x = pop.querySelector('[aria-label*="close" i],[aria-label*="dismiss" i],[title*="close" i]');
+          var x = pop.querySelector('[aria-label*="close" i],[aria-label*="dismiss" i],[title*="close" i]') ||
+            [].filter.call(pop.querySelectorAll('button,[role=button]'), function (b) {
+              return visible(b) && /^(close|done|cancel)$/i.test((b.textContent || '').trim());
+            })[0];
+          // No close button either (the player's Settings): press what opened it again.
+          if (!x && lastPress && lastPress.isConnected && !pop.contains(lastPress)) x = lastPress;
           if (x) x.click();
         }, 150);
         return 'handled';
@@ -542,6 +663,7 @@
       // Down the page: Back goes to the top first, with the highlight on the first thing there.
       if (!player() && scrollY > innerHeight * 0.8) {
         drop();
+        stopGlides();
         scrollTo(0, 0);
         setTimeout(function () { var s = start(candidates()); if (s) mark(s, 'down', true); }, 60);
         return 'handled';
