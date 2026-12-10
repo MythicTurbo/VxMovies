@@ -443,6 +443,7 @@ sealed class MainForm : Form
         }
 
         Add("VxMovies home", () => web.CoreWebView2.Navigate(Home));
+        Add("Watch party", () => _ = web.CoreWebView2.ExecuteScriptAsync("window.__vxParty&&__vxParty.open()"));
         Add(fullscreen ? "Exit full screen (F11)" : "Full screen (F11)", () => SetFullscreen(!fullscreen));
         var blocked = lastBlocked;
         if (blocked != null)

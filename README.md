@@ -61,6 +61,7 @@ Shared by both apps:
 ## Extras
 
 - **Updates:** when a new version is out, the app offers it when it opens. On the Firestick, allow VxMovies to install apps the first time; after that it's one click. The PC app downloads the new VxMovies.exe, swaps it in and restarts.
+- **Watch party:** watch together on different devices. Open Watch party (TV menu, PC right-click menu, or the people button in the player), start one and share the 6-digit code; friends join with it. Play, pause, skips and the next episode stay in sync. No account needed.
 - **Continue watching:** if you were part-way through something, a card offers to resume it when the app opens.
 - **Next episode:** near the end of an episode, the highlight jumps to Next Episode, so one press plays it.
 - **PC install:** VxMovies.exe installs itself the first time you open it (Start menu, desktop shortcut, and Installed apps for uninstalling). Opening any downloaded copy later just updates that one installed app.

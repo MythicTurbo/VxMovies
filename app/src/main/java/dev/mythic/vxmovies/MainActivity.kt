@@ -782,7 +782,8 @@ return k+','+v.currentTime+','+v.duration})"""
             MenuItem("Series", path.startsWith("/series")) { goTo("/series") },
             MenuItem("My List", path.startsWith("/lists")) { goTo("/lists") },
             MenuItem("Search", path.startsWith("/search")) { goTo("search") },
-            MenuItem("Account and settings") { goTo("you") }
+            MenuItem("Account and settings") { goTo("you") },
+            MenuItem("Watch party") { web.evaluateJavascript("window.__vxParty&&__vxParty.open()", null) }
         )
         val app = mutableListOf(
             MenuItem("Reload") { web.reload() },
