@@ -60,7 +60,11 @@
     r = r || el.getBoundingClientRect();
     if (r.width < 6 || r.height < 6) return null;
     var st = getComputedStyle(el);
-    if (st.visibility === 'hidden' || st.pointerEvents === 'none' || parseFloat(st.opacity) < 0.05) return null;
+    if (st.visibility === 'hidden') return null;
+    // The player's seek bar is an invisible slider under the bar the site draws: it counts as there
+    // whenever the controls are showing.
+    if (isBar(el)) return onScreen(el) ? r : null;
+    if (st.pointerEvents === 'none' || parseFloat(st.opacity) < 0.05) return null;
     if (el.disabled || el.getAttribute('aria-hidden') === 'true' || el.closest('[inert],.vx-hidden')) return null;
     return r;
   }
@@ -160,6 +164,8 @@
     });
     // A clickable thing inside another of nearly the same size is the same target: keep the outer one.
     return list.filter(function (c) {
+      // (The seek bar sits inside the site's clickable track, but it's the one that's a stop.)
+      if (isBar(c.el)) return true;
       for (var p = c.el.parentElement; p; p = p.parentElement) {
         if (p.matches && p.matches(SELECTOR)) {
           var pr = p.getBoundingClientRect();
@@ -262,7 +268,11 @@
     list.forEach(function (c) {
       var el = c.el, r = c.r;
       if (el === cur || el.contains(cur) || cur.contains(el)) return;
+      // The seek bar is reached with Up and Down only (on it, Left and Right scrub).
+      if (horizontal && isBar(el)) return;
       var cx = r.left + r.width / 2, cy = r.top + r.height / 2, gap, off;
+      // The seek bar runs right across the screen: it's as near as its nearest end, not its middle.
+      if (isBar(el)) cx = Math.max(r.left, Math.min(r.right, acx));
       if (dir === 'right') { if (cx <= acx + 1 || r.right <= a.right) return; gap = r.left - a.right; }
       else if (dir === 'left') { if (cx >= acx - 1 || r.left >= a.left) return; gap = a.left - r.right; }
       else if (dir === 'down') { if (cy <= acy + 1 || r.bottom <= a.bottom) return; gap = r.top - a.bottom; }
@@ -311,7 +321,7 @@
   }
   // Not faded out along with the rest of the player's controls.
   function onScreen(el) {
-    for (var p = el; p && p !== document.body; p = p.parentElement) {
+    for (var p = el.parentElement; p && p !== document.body; p = p.parentElement) {
       var st = getComputedStyle(p);
       if (st.visibility === 'hidden' || st.display === 'none' || parseFloat(st.opacity) < 0.1) return false;
     }
@@ -442,6 +452,11 @@
           return 'ok';
         }
         if (scrub) commit();
+        // Down from the seek bar: Play/Pause, at the start of the buttons row, as the big apps do.
+        if (dir === 'down' && isBar(alive()) && !idle) {
+          var pp = playButton();
+          if (pp) { wake(video); mark(pp, dir, false); paintBar(); return 'ok'; }
+        }
         // Watching: any other press brings up the controls, with the seek bar picked
         // (or Play/Pause, coming back from the paused screen).
         if (idle || !alive()) {
