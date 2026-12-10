@@ -83,7 +83,7 @@
   baseStyle.textContent =
     'html,body{background-color:' + BG + '}' +
     // Seasonal decorations built into the site: menu-bar lights, snowfall, snow caps, the footer's winter scene.
-    '.santa-hat,.lights,.snowfall,span.cap>svg,[class*="xmas"],[class*="snow"]{display:none!important}' +
+    '.santa-hat,.lights,.snowfall,.eaves,svg:has(>g.bulb),span.cap>svg,[class*="xmas"],[class*="snow"]{display:none!important}' +
     '.vx-hidden{display:none!important}' +
     // A premium, minimal background in place of the animated liquid swirl: near-black with a faint red light.
     '.liquid-bg canvas{display:none!important}' +
@@ -96,6 +96,11 @@
     '@keyframes vx-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.9);opacity:.75}}' +
     '.vx-loading{width:96px;height:auto;animation:vx-pulse 1.4s ease-in-out infinite}' +
     '::selection{background:#ff3d2e;color:#fff}' +
+    // App feel: no text highlighting or image dragging, except where you type.
+    '*{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none}' +
+    'input,textarea,[contenteditable]:not([contenteditable="false"]),[contenteditable]:not([contenteditable="false"]) *' +
+    '{-webkit-user-select:text!important;user-select:text!important}' +
+    'img,a{-webkit-user-drag:none}' +
     '.scroll-to-top-btn{border-color:#ff3d2e!important}';
 
   // Keep our styles last in <head> so they win ties with stylesheets the site adds later.
