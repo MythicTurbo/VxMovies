@@ -84,7 +84,15 @@
       var d = dialogs[i], r = d.getBoundingClientRect();
       if (r.width > 40 && r.height > 40 && getComputedStyle(d).visibility !== 'hidden' && d.querySelector(SELECTOR)) return d;
     }
+    // The site's preview card, shown while a mouse rests on a poster: Resume, More Info, Add to list.
+    var card = previewCard();
+    if (card) return card;
     return layer() || document;
+  }
+
+  function previewCard() {
+    var c = document.querySelector('.preview[role=group]');
+    return c && visible(c) && c.querySelector(SELECTOR) ? c : null;
   }
 
   // Pop-ups the site doesn't mark as dialogs, like the sign-in box: a fixed layer covering the whole
@@ -500,6 +508,8 @@
       // Scrubbing: Back puts the marker back where you were.
       if (scrub) { cancelScrub(); lastKey = Date.now(); return 'handled'; }
       var pop = scope();
+      // The preview card closes when the mouse moves off it, which the app does.
+      if (pop !== document && pop === previewCard()) { drop(); return 'unhover'; }
       if (pop !== document) {
         ['keydown', 'keyup'].forEach(function (t) {
           document.dispatchEvent(new KeyboardEvent(t, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));

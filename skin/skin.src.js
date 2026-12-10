@@ -437,3 +437,15 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();
+
+/* The site's own watch party (player settings): its name box puts a random name back ("Couch662") the
+ * moment it's emptied, so a name can't be deleted and retyped. The site never hears about the box
+ * going empty: it stays clear on screen, and the site takes the new name from the first letter typed. */
+(function () {
+  'use strict';
+  if (window.top !== window || !/(^|\.)cinejoy\.pk$/i.test(location.hostname)) return;
+  window.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'INPUT' && /^wp-nick/.test(t.id || '') && t.value === '') e.stopImmediatePropagation();
+  }, true);
+})();

@@ -68,7 +68,7 @@ sealed class MainForm : Form
     // The animated VxMovies loading screen, laid over the page until the site has loaded.
     WebView2? splash = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
     readonly DateTime started = DateTime.UtcNow;
-    // Our own title bar in place of Windows': no title text, just VxMovies' own buttons.
+    // Our own title bar in place of Windows': the name and version, and VxMovies' own buttons.
     readonly TitleBar bar = new() { Dock = DockStyle.Top, BackColor = Bg };
     readonly CaptionButton minButton = new(Glyph.Minimize);
     readonly CaptionButton maxButton = new(Glyph.Maximize);
@@ -595,9 +595,43 @@ sealed class MainForm : Form
     }
 }
 
-/// <summary>The title bar strip: lets mouse events through to the window so Windows handles dragging.</summary>
+/// <summary>
+/// The title bar strip: lets mouse events through to the window so Windows handles dragging, and shows
+/// "VxMovies" with the version in small print on the left.
+/// </summary>
 sealed class TitleBar : Panel
 {
+    static readonly string Version =
+        (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 0, 0)).ToString(3);
+    static readonly Color Red = Color.FromArgb(255, 61, 46);
+    static readonly Color Ink = Color.FromArgb(214, 212, 208);
+    static readonly Color Dim = Color.FromArgb(110, 110, 118);
+
+    public TitleBar()
+    {
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var scale = DeviceDpi / 96f;
+        // Sized in pixels for this screen's scaling (12 px and 11 px at 100%).
+        using var name = new Font("Segoe UI Semibold", 12f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var small = new Font("Segoe UI", 11f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
+        var x = (int)Math.Round(12 * scale);
+        void Draw(string text, Font font, Color color, int gap)
+        {
+            TextRenderer.DrawText(e.Graphics, text, font, new Rectangle(x, 0, Width, Height), color, flags);
+            x += TextRenderer.MeasureText(e.Graphics, text, font, Size.Empty, flags).Width + gap;
+        }
+        Draw("Vx", name, Red, 0);
+        Draw("Movies", name, Ink, (int)Math.Round(7 * scale));
+        Draw(Version, small, Dim, 0);
+    }
+
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x84) { m.Result = (IntPtr)(-1); return; } // WM_NCHITTEST -> HTTRANSPARENT

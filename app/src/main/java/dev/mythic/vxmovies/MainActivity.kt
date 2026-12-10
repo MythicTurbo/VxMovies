@@ -148,6 +148,8 @@ return k+','+v.currentTime+','+v.duration})"""
     private var lastBlocked: Uri? = null
     // On TVs: false = arrows move the highlight (default), true = arrows move a mouse pointer.
     private var pointer = false
+    // The mouse pointer has hovered over the page and the WebView still thinks a mouse is resting there.
+    private var mouseOnPage = false
     private var navBusy = false
 
     private val hideCursor = Runnable { cursor.fade(false) }
@@ -513,6 +515,9 @@ return k+','+v.currentTime+','+v.duration})"""
             KeyEvent.KEYCODE_DPAD_UP -> "up"
             else -> "down"
         }
+        // A mouse left resting on the page (from the pointer mode) would open the site's preview cards
+        // as rows scroll underneath it: send it away first.
+        if (mouseOnPage) parkMouse()
         navBusy = true
         web.evaluateJavascript("window.__vxNav?__vxNav.move('$dir',${e.repeatCount > 0}):'none'") { raw ->
             navBusy = false
@@ -551,7 +556,12 @@ return k+','+v.currentTime+','+v.duration})"""
     /** Back closes a pop-up or the player's controls first, then does the usual. */
     private fun navBack() {
         web.evaluateJavascript("window.__vxNav?__vxNav.back():'no'") { raw ->
-            if (raw?.trim('"') != "handled") onBack()
+            when (raw?.trim('"')) {
+                "handled" -> {}
+                // A hover card is open (the site's preview of a poster): the mouse leaving closes it.
+                "unhover" -> parkMouse()
+                else -> onBack()
+            }
         }
     }
 
@@ -574,6 +584,7 @@ return k+','+v.currentTime+','+v.duration})"""
             wakeCursor()
             showHint("Mouse pointer on: arrows move it, the middle button clicks")
         } else {
+            parkMouse()
             cursor.fade(false)
             cursor.visibility = View.GONE
             showHint("Arrows move between items, the middle button opens")
@@ -672,8 +683,35 @@ return k+','+v.currentTime+','+v.duration})"""
         ev.recycle()
     }
 
+    /**
+     * Takes the mouse off the page: up to the top edge (off any poster), then out of the window, so the
+     * WebView stops treating a spot on the page as hovered.
+     */
+    private fun parkMouse() {
+        mouseOnPage = false
+        val x = web.width / 2f
+        mouseEvent(MotionEvent.ACTION_HOVER_MOVE, x, 1f)
+        mouseEvent(MotionEvent.ACTION_HOVER_EXIT, x, 1f)
+    }
+
+    private fun mouseEvent(action: Int, x: Float, y: Float) {
+        val props = arrayOf(MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_MOUSE
+        })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply {
+            this.x = x
+            this.y = y
+        })
+        val now = SystemClock.uptimeMillis()
+        val ev = MotionEvent.obtain(now, now, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+        stage.dispatchGenericMotionEvent(ev)
+        ev.recycle()
+    }
+
     /** Mouse-style hover, so players show their controls and menus open on hover. */
     private fun hover(x: Float, y: Float) {
+        mouseOnPage = true
         val props = arrayOf(MotionEvent.PointerProperties().apply {
             id = 0
             toolType = MotionEvent.TOOL_TYPE_MOUSE
