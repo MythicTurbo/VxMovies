@@ -23,14 +23,18 @@ Every push to `main` builds both on GitHub and publishes a release. These links 
 
 | Button | What it does |
 | --- | --- |
-| Arrows | Move the pointer (hold to go faster). Push against the top or bottom edge to scroll. |
-| Center | Click where the pointer is. |
+| Arrows | Move the red highlight between buttons, posters and menus. Rows scroll along with it. |
+| Center | Open or press the highlighted item. On a text box it brings up the keyboard. |
+| Back | Close a pop-up, then go back a page. Press twice on the first page to exit. |
 | Play/Pause | Play or pause the video. |
 | Rewind / Fast-forward | Skip back or forward 10 seconds. |
-| Back | Leave full screen, then go back a page. Press twice on the first page to exit. |
-| Menu | Home, Reload, Back/Forward, text size, phone or computer layout, allow a blocked site. |
+| Menu | Home, Reload, Back/Forward, text size, phone or computer layout, mouse pointer on/off, allow a blocked site. |
 
-While a video is full screen and the pointer has faded out, Left and Right skip 10 seconds, Center plays or pauses, and Up or Down brings the pointer back.
+While a video plays, Left and Right skip 10 seconds and Center plays or pauses. Up or Down brings up the
+player's buttons (subtitles, servers, full screen) to move between; Back or a few seconds' rest puts them away.
+
+If something can't be reached with the highlight, turn on the mouse pointer from the Menu button: the arrows then
+move a pointer (hold to go faster, push against an edge to scroll) and Center clicks.
 
 On phones it is a normal touch app; videos turn sideways when they go full screen. Tap a "blocked" notice to open the menu.
 

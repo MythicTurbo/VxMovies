@@ -89,7 +89,9 @@ return k+','+v.currentTime+','+v.duration})"""
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
     // The VxMovies look (logos, name, colours), shared with the Windows app; see skin/skin.src.js.
     private val skinJs by lazy { assets.open("skin.js").bufferedReader().use { it.readText() } }
-    // Fire TV and other TVs get the remote pointer; phones and tablets are plain touch.
+    // TV remote navigation: arrows move a red highlight between buttons and posters (assets/tvnav.js).
+    private val navJs by lazy { assets.open("tvnav.js").bufferedReader().use { it.readText() } }
+    // Fire TV and other TVs get remote navigation; phones and tablets are plain touch.
     private val isTv by lazy {
         (getSystemService(UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
             !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
@@ -100,6 +102,9 @@ return k+','+v.currentTime+','+v.duration})"""
     private var lastBack = 0L
     private var centerDownAt = 0L
     private var lastBlocked: Uri? = null
+    // On TVs: false = arrows move the highlight (default), true = arrows move a mouse pointer.
+    private var pointer = false
+    private var navBusy = false
 
     private val hideCursor = Runnable { cursor.fade(false) }
     // Invisible (not just transparent) once faded, so it never swallows taps on phones.
@@ -151,6 +156,12 @@ return k+','+v.currentTime+','+v.duration})"""
         root.addView(cursor, fill())
         setContentView(root)
         AdBlock.load(this)
+        pointer = isTv && prefs.getBoolean("pointer", false)
+        if (isTv && !pointer) cursor.visibility = View.GONE
+        if (isTv && !prefs.getBoolean("navHint", false)) {
+            prefs.edit().putBoolean("navHint", true).apply()
+            hint.postDelayed({ showHint("Arrows move between items, the middle button opens\nMenu button for more") }, 2500)
+        }
         if (!isTv) {
             cursor.visibility = View.GONE
             // Phones have no Menu button: tapping a "blocked" notice opens the menu instead.
@@ -176,6 +187,7 @@ return k+','+v.currentTime+','+v.duration})"""
         // Run the skin before each page draws, so the site's own logo and colours never show.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(web, skinJs, setOf("https://$SITE", "https://*.$SITE"))
+            if (isTv) WebViewCompat.addDocumentStartJavaScript(web, navJs, setOf("*"))
         }
         // The site's service worker fetches some files itself; give those the same treatment.
         if (Build.VERSION.SDK_INT >= 24) {
@@ -292,7 +304,9 @@ return k+','+v.currentTime+','+v.duration})"""
     // ---------- skin and blocking ----------
 
     private fun applySkin(view: WebView, url: String) {
-        if (isSite(Uri.parse(url))) view.evaluateJavascript(skinJs, null) // does nothing if already running
+        // Both scripts do nothing if they're already running.
+        if (isSite(Uri.parse(url))) view.evaluateJavascript(skinJs, null)
+        if (isTv) view.evaluateJavascript(navJs, null)
     }
 
     /** Our logos in place of the site's, and empty answers for ads and the site's Christmas files. */
@@ -359,11 +373,11 @@ return k+','+v.currentTime+','+v.duration})"""
         when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (down) onArrow(event)
+                if (down) { if (pointer) onArrow(event) else navMove(event) }
                 return true
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                onSelect(down, event)
+                if (pointer) onSelect(down, event) else if (down && event.repeatCount == 0) navSelect()
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
@@ -383,12 +397,90 @@ return k+','+v.currentTime+','+v.duration})"""
                 return true
             }
             KeyEvent.KEYCODE_BACK -> {
-                if (!down) onBack()
+                if (!down) { if (pointer) onBack() else navBack() }
                 return true
             }
         }
         return super.dispatchKeyEvent(event)
     }
+
+    // ---------- remote navigation (the red highlight) ----------
+
+    private fun navMove(e: KeyEvent) {
+        // Holding a direction: skip repeats while the page is still working on the last move.
+        if (navBusy && e.repeatCount > 0) return
+        val dir = when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> "left"
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
+            KeyEvent.KEYCODE_DPAD_UP -> "up"
+            else -> "down"
+        }
+        navBusy = true
+        web.evaluateJavascript("window.__vxNav?__vxNav.move('$dir',${e.repeatCount > 0}):'none'") { raw ->
+            navBusy = false
+            when (raw?.trim('"')) {
+                "seek-" -> video("seek", -SEEK_SECONDS)
+                "seek+" -> video("seek", SEEK_SECONDS)
+                // A page without the script (an error page, or a player on another site): scroll it.
+                "none", null -> {
+                    val dy = when (dir) { "up" -> -1; "down" -> 1; else -> 0 }
+                    if (dy != 0) scrollAt(web.width / 2f, web.height / 2f, 0f, dy * web.height * 0.5f)
+                    else if (customView != null) video("seek", if (dir == "left") -SEEK_SECONDS else SEEK_SECONDS)
+                }
+            }
+        }
+    }
+
+    private fun navSelect() {
+        web.evaluateJavascript("window.__vxNav?__vxNav.select():'none'") { raw ->
+            val r = raw?.trim('"') ?: return@evaluateJavascript
+            when {
+                r == "toggle" -> video("toggle", 0)
+                r == "none" && customView != null -> video("toggle", 0)
+                // Text boxes and players get a real tap, so the keyboard opens and players react.
+                r.contains(',') -> {
+                    val parts = r.split(',')
+                    val fx = parts[0].toFloatOrNull() ?: return@evaluateJavascript
+                    val fy = parts.getOrNull(1)?.toFloatOrNull() ?: return@evaluateJavascript
+                    tapAt(fx * web.width, fy * web.height)
+                }
+            }
+        }
+    }
+
+    /** Back closes a pop-up or the player's controls first, then does the usual. */
+    private fun navBack() {
+        web.evaluateJavascript("window.__vxNav?__vxNav.back():'no'") { raw ->
+            if (raw?.trim('"') != "handled") onBack()
+        }
+    }
+
+    private fun tapAt(x: Float, y: Float) {
+        val downTime = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val ev = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            ev.source = InputDevice.SOURCE_TOUCHSCREEN
+            web.dispatchTouchEvent(ev)
+            ev.recycle()
+        }
+    }
+
+    private fun setPointer(on: Boolean) {
+        pointer = on
+        prefs.edit().putBoolean("pointer", on).apply()
+        web.evaluateJavascript("window.__vxNav&&__vxNav.show(${!on})", null)
+        if (on) {
+            cursor.visibility = View.VISIBLE
+            wakeCursor()
+            showHint("Mouse pointer on: arrows move it, the middle button clicks")
+        } else {
+            cursor.fade(false)
+            cursor.visibility = View.GONE
+            showHint("Arrows move between items, the middle button opens")
+        }
+    }
+
+    // ---------- mouse pointer (optional on TVs) ----------
 
     private fun onArrow(e: KeyEvent) {
         val dx = when (e.keyCode) { KeyEvent.KEYCODE_DPAD_LEFT -> -1; KeyEvent.KEYCODE_DPAD_RIGHT -> 1; else -> 0 }
@@ -454,7 +546,7 @@ return k+','+v.currentTime+','+v.duration})"""
     }
 
     private fun wakeCursor() {
-        if (!isTv) return
+        if (!isTv || !pointer) return
         cursor.fade(true)
         cursor.removeCallbacks(hideCursor)
         cursor.postDelayed(hideCursor, if (customView != null) 3000L else 8000L)
@@ -556,6 +648,7 @@ return k+','+v.currentTime+','+v.duration})"""
         val desktop = prefs.getBoolean("desktop", isTv)
         val items = mutableListOf("Home", "Reload", "Go back", "Go forward", "Bigger text", "Smaller text",
             if (desktop) "Use the phone version of the site" else "Use the computer version of the site")
+        if (isTv) items.add(if (pointer) "Use the remote highlight (no pointer)" else "Use a mouse pointer")
         val blocked = lastBlocked
         if (blocked != null) items.add("Allow ${blocked.host} and open it")
         items.add("Exit")
@@ -571,6 +664,8 @@ return k+','+v.currentTime+','+v.duration})"""
                     item == "Go forward" -> if (web.canGoForward()) web.goForward()
                     item == "Bigger text" -> setTextZoom(web.settings.textZoom + 15)
                     item == "Smaller text" -> setTextZoom(web.settings.textZoom - 15)
+                    item == "Use a mouse pointer" -> setPointer(true)
+                    item == "Use the remote highlight (no pointer)" -> setPointer(false)
                     item.startsWith("Use the") -> {
                         prefs.edit().putBoolean("desktop", !desktop).apply()
                         web.settings.userAgentString = if (desktop) null else DESKTOP_UA
