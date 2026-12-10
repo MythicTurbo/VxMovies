@@ -95,7 +95,8 @@
     'img.vx-logo{object-fit:contain}' +
     '@keyframes vx-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.9);opacity:.75}}' +
     '.vx-loading{width:96px;height:auto;animation:vx-pulse 1.4s ease-in-out infinite}' +
-    '::selection{background:#ff3d2e;color:#fff}';
+    '::selection{background:#ff3d2e;color:#fff}' +
+    '.scroll-to-top-btn{border-color:#ff3d2e!important}';
 
   // Keep our styles last in <head> so they win ties with stylesheets the site adds later.
   function keepLast() {
@@ -116,7 +117,7 @@
       if (nv !== v) out.push(p + ':' + nv + '!important');
     }
     out.push('--theme-root-bg:' + BG + '!important', '--theme-background-main:' + BG + '!important',
-      '--theme-type-logo:#ff3d2e!important', '--theme-type-link:#ff5a4d!important', '--theme-type-linkHover:#ff8a7f!important');
+      '--theme-type-logo:#ff3d2e!important', '--theme-brand-accent:#ff3d2e!important', '--theme-type-link:#ff5a4d!important', '--theme-type-linkHover:#ff8a7f!important');
     var css = ':root{' + out.join(';') + '}';
     if (themeStyle.textContent !== css) themeStyle.textContent = css;
   }
