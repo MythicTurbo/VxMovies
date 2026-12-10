@@ -73,8 +73,9 @@ jobs:
           | **VxMovies.apk** | Firestick / Fire TV, Android TV, Android phones and tablets |
           | **VxMovies.exe** | Windows PC (just run it, nothing to install) |
 
-          **Firestick:** in the Downloader app, enter
-          `github.com/MythicTurbo/VxMovies/releases/latest/download/VxMovies.apk`
+          **Firestick:** in the Downloader app, enter `vxmovie.s.gy/apk`
+
+          **PC:** download from `vxmovie.s.gy/exe`
           NOTES
           sed -i 's/^          //' notes.md
           gh release create "v$V" VxMovies.apk VxMovies.exe \

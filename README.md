@@ -10,16 +10,14 @@ dark, minimal red theme, with pop-ups, redirects and ads blocked. One project bu
 
 Every push to `main` builds both on GitHub and publishes a release. These links always give the newest build:
 
-- APK: https://github.com/MythicTurbo/VxMovies/releases/latest/download/VxMovies.apk
-- EXE: https://github.com/MythicTurbo/VxMovies/releases/latest/download/VxMovies.exe
-
-Each release also has copies with the version in the name.
+- APK (Firestick, Android TV, phones): **vxmovie.s.gy/apk**
+- EXE (Windows PC): **vxmovie.s.gy/exe**
 
 ### Firestick
 
 1. Install **Downloader** from the Fire TV app store.
 2. Settings > My Fire TV > Developer options > Install unknown apps > turn on **Downloader**.
-3. Open Downloader, enter the APK link above and choose **Install**.
+3. Open Downloader, enter `vxmovie.s.gy/apk` and choose **Install**.
 
 ## Fire TV remote
 
