@@ -46,6 +46,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -781,7 +785,6 @@ return k+','+v.currentTime+','+v.duration})"""
             MenuItem("Movies", path.startsWith("/movies")) { goTo("/movies") },
             MenuItem("Series", path.startsWith("/series")) { goTo("/series") },
             MenuItem("My List", path.startsWith("/lists")) { goTo("/lists") },
-            MenuItem("Search", path.startsWith("/search")) { goTo("search") },
             MenuItem("Account and settings") { goTo("you") },
             MenuItem("Watch party") { web.evaluateJavascript("window.__vxParty&&__vxParty.open()", null) }
         )
@@ -830,6 +833,44 @@ return k+','+v.currentTime+','+v.duration})"""
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
         })
         list.addView(header)
+
+        // A search box at the top, like the big TV apps: OK opens the keyboard, and the keyboard's
+        // search key shows the results.
+        val box = EditText(this).apply {
+            hint = "Search films and shows"
+            setHintTextColor(0x80FFFFFF.toInt())
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            // Just moving onto it with the arrows doesn't pop the keyboard up; OK does.
+            setShowSoftInputOnFocus(false)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            compoundDrawablePadding = dp(10)
+            val icon = resources.getDrawable(android.R.drawable.ic_menu_search, theme).mutate().apply {
+                setTint(0xB3FFFFFF.toInt())
+                setBounds(0, 0, dp(20), dp(20))
+            }
+            setCompoundDrawablesRelative(icon, null, null, null)
+            background = searchBoxBackground()
+            if (path.startsWith("/search")) web.url?.let { Uri.parse(it).getQueryParameter("q") }?.let { setText(it); setSelection(it.length) }
+            setOnClickListener {
+                requestFocus()
+                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(this, 0)
+            }
+            setOnEditorActionListener { v, action, ev ->
+                val enter = ev?.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN
+                if (action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_DONE || enter) {
+                    (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+                    dialog.dismiss()
+                    searchFor(v.text.toString().trim())
+                    true
+                } else false
+            }
+        }
+        list.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { bottomMargin = dp(8) })
 
         var first: View? = null
         var currentRow: View? = null
@@ -887,11 +928,14 @@ return k+','+v.currentTime+','+v.duration})"""
             setGravity(Gravity.START)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.6f)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         }
         // Right or the Menu button again closes it, as Back does.
         dialog.setOnKeyListener { _, code, ev ->
             when {
-                code == KeyEvent.KEYCODE_DPAD_RIGHT && ev.action == KeyEvent.ACTION_DOWN -> { dialog.dismiss(); true }
+                // (Not while typing in the search box, where Right moves along the words.)
+                code == KeyEvent.KEYCODE_DPAD_RIGHT && ev.action == KeyEvent.ACTION_DOWN &&
+                    !(box.hasFocus() && box.text.isNotEmpty()) -> { dialog.dismiss(); true }
                 code == KeyEvent.KEYCODE_MENU && ev.action == KeyEvent.ACTION_UP -> { dialog.dismiss(); true }
                 else -> false
             }
@@ -902,6 +946,38 @@ return k+','+v.currentTime+','+v.duration})"""
         panel.translationX = -panelWidth.toFloat()
         panel.animate().translationX(0f).setDuration(220).setInterpolator(DecelerateInterpolator()).start()
         (currentRow ?: first)?.requestFocus()
+    }
+
+    /** The menu's search box: a soft grey pill, with the red highlight when it's picked. */
+    private fun searchBoxBackground() = StateListDrawable().apply {
+        val on = GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(0x33FF3D2E)
+            setStroke(dp(2), ACCENT)
+        }
+        addState(intArrayOf(android.R.attr.state_focused), on)
+        addState(intArrayOf(), GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(0x14FFFFFF)
+            setStroke(dp(1), 0x1FFFFFFF)
+        })
+    }
+
+    /**
+     * Shows the results for a search from the menu. The site searches as you type in its own box,
+     * so this fills that in (opening the search page first if needed); a full load is the fallback.
+     */
+    private fun searchFor(q: String) {
+        if (q.isEmpty()) { goTo("search"); return }
+        val url = "https://$SITE/search?q=" + Uri.encode(q)
+        if (web.url?.let { isSite(Uri.parse(it)) } != true) { web.loadUrl(url); return }
+        val js = "(function(q){var set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;" +
+            "function fill(){var i=document.querySelector('input[placeholder^=\"Search\"]');if(!i)return false;" +
+            "set.call(i,q);i.dispatchEvent(new Event('input',{bubbles:true}));i.blur();return true}" +
+            "if(location.pathname.indexOf('/search')===0&&fill())return 'ok';" +
+            "var b=document.querySelector('.mobile-nav-bar button:not([aria-label])');if(!b)return 'none';b.click();" +
+            "var n=0,t=setInterval(function(){if(fill()||++n>60)clearInterval(t)},100);return 'ok'})(" + JSONObject.quote(q) + ")"
+        web.evaluateJavascript(js) { raw -> if (raw?.trim('"') != "ok") web.loadUrl(url) }
     }
 
     /** A rounded red highlight for the menu row that's selected. */

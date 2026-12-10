@@ -29,7 +29,7 @@ Every push to `main` builds both on GitHub and publishes a release. These links 
 | Play/Pause | Play or pause the video. |
 | Rewind / Fast-forward | Skip back or forward 10 seconds; hold to go faster (30 seconds, then a minute at a time). |
 | In the player | Works like the Netflix, Prime Video and Disney+ apps. Left/Right scrub along the bar, showing the time you'll land on; it jumps a moment after you let go, or straight away on Center. Hold to scrub faster. Center pauses or plays and brings up the controls; Up/Down bring them up on the bar; Back while scrubbing stays where you were. |
-| Menu, or Left at the left edge | Open the VxMovies menu: Home, Movies, Series, My List, Search, Account and settings, plus reload, text size, layout, mouse pointer on/off and allowing a blocked site. Right or Back closes it. |
+| Menu, or Left at the left edge | Open the VxMovies menu: a search box at the top (OK brings up the keyboard), then Home, Movies, Series, My List, Account and settings, Watch party, plus reload, text size, layout, mouse pointer on/off and allowing a blocked site. Right or Back closes it. |
 
 While a video plays, Left and Right skip 10 seconds and Center plays or pauses. Up or Down brings up the
 player's buttons (subtitles, servers, full screen) to move between; Back or a few seconds' rest puts them away.

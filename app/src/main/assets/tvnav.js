@@ -84,7 +84,20 @@
       var d = dialogs[i], r = d.getBoundingClientRect();
       if (r.width > 40 && r.height > 40 && getComputedStyle(d).visibility !== 'hidden' && d.querySelector(SELECTOR)) return d;
     }
-    return document;
+    return layer() || document;
+  }
+
+  // Pop-ups the site doesn't mark as dialogs, like the sign-in box: a fixed layer covering the whole
+  // screen, on top in the middle of it. (Not the player, which fills the screen too.)
+  function layer() {
+    var top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    for (var p = top; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      if (getComputedStyle(p).position !== 'fixed') continue;
+      var r = p.getBoundingClientRect();
+      if (r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9 && !p.querySelector('video') && p.querySelector(SELECTOR)) return p;
+      return null;
+    }
+    return null;
   }
 
   // The watch page: a video filling most of the screen.
@@ -204,6 +217,9 @@
 
   function alive() {
     if (location.href !== lastUrl) { lastUrl = location.href; drop(); }
+    // A pop-up opened over the highlight: start again inside it.
+    var sc = cur && scope();
+    if (cur && sc !== document && !sc.contains(cur)) drop();
     return cur && cur.isConnected && visible(cur) ? cur : null;
   }
 
@@ -214,13 +230,16 @@
 
   // Where the highlight starts: a Play or Watch button on screen if there is one, else the middle.
   function start(list) {
-    var cx = innerWidth / 2, cy = innerHeight * 0.45, best = null, bd = Infinity;
+    var cx = innerWidth / 2, cy = innerHeight * 0.45, best = null, bd = Infinity, popup = scope() !== document;
     list.forEach(function (c) {
       var r = c.r;
-      if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || isFixed(c.el)) return;
+      // Fixed bars are only a last resort, except in a pop-up, where everything is fixed.
+      if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || (!popup && isFixed(c.el))) return;
       var label = (c.el.getAttribute('aria-label') || c.el.textContent || '').trim();
       var play = label.length < 30 && /^(play|watch|resume|continue)\b/i.test(label);
-      var d = Math.hypot(r.left + r.width / 2 - cx, r.top + r.height / 2 - cy) - (play ? 100000 : 0);
+      // In a pop-up with a box to fill in (like the account number), start there.
+      var field = popup && /^(INPUT|TEXTAREA)$/.test(c.el.tagName) && !!c.el.placeholder;
+      var d = Math.hypot(r.left + r.width / 2 - cx, r.top + r.height / 2 - cy) - (play || field ? 100000 : 0);
       if (d < bd) { bd = d; best = c.el; }
     });
     if (!best && list.length) best = list[0].el;
@@ -480,11 +499,18 @@
       if (!on) return 'no';
       // Scrubbing: Back puts the marker back where you were.
       if (scrub) { cancelScrub(); lastKey = Date.now(); return 'handled'; }
-      if (scope() !== document) {
+      var pop = scope();
+      if (pop !== document) {
         ['keydown', 'keyup'].forEach(function (t) {
           document.dispatchEvent(new KeyboardEvent(t, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
         });
         drop();
+        // Not every pop-up closes on Escape: then press its own close button.
+        setTimeout(function () {
+          if (!pop.isConnected || scope() !== pop) return;
+          var x = pop.querySelector('[aria-label*="close" i],[aria-label*="dismiss" i],[title*="close" i]');
+          if (x) x.click();
+        }, 150);
         return 'handled';
       }
       if (player() && alive() && Date.now() - lastKey < IDLE) { drop(); lastKey = 0; return 'handled'; }
