@@ -144,6 +144,7 @@ return k+','+v.currentTime+','+v.duration})"""
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var lastBack = 0L
+    private var forgetHistory = false // Back left the player for Home: clear the trail once Home is up
     private var centerDownAt = 0L
     private var lastBlocked: Uri? = null
     // On TVs: false = arrows move the highlight (default), true = arrows move a mouse pointer.
@@ -285,6 +286,12 @@ return k+','+v.currentTime+','+v.duration})"""
             // The site changes page without reloading: remember each one, so a restart reopens it.
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 if (isSite(Uri.parse(url))) prefs.edit().putString("last", url).apply()
+                // Back from the player went Home: forget the pages before, so the next Back doesn't
+                // walk back into the last show.
+                if (forgetHistory && (Uri.parse(url).path ?: "/") == "/") {
+                    forgetHistory = false
+                    view.clearHistory()
+                }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -649,6 +656,13 @@ return k+','+v.currentTime+','+v.duration})"""
     private fun onBack() {
         if (customView != null) {
             leaveFullscreen()
+            return
+        }
+        // In the player, Back goes Home (not to the episode or film watched before this one).
+        val watching = web.url?.let { Uri.parse(it) }
+        if (watching != null && isSite(watching) && (watching.path ?: "").startsWith("/watch/")) {
+            forgetHistory = true
+            web.loadUrl(HOME)
             return
         }
         if (web.canGoBack()) {

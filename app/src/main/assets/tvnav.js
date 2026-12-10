@@ -17,6 +17,22 @@
         localStorage.setItem('vx_tv_fast', '1');
       }
     } catch (e) {}
+
+    // The Fire TV says it has a touch screen, so the site's player runs in touch mode: it ignores
+    // the mouse, shows its controls only on a tap and hides them 2.5 s later whatever you press, and a
+    // show that starts by itself keeps them up for good. Say it's a mouse instead: then the controls
+    // come up with a nudge, stay while the remote is busy and fade a few seconds after it stops.
+    // (The player then uses its computer layout: one row of buttons along the bottom.)
+    try {
+      var media = window.matchMedia.bind(window);
+      window.matchMedia = function (q) {
+        var m = media(q), fake = null;
+        if (/\((any-)?pointer:\s*coarse\)|\((any-)?hover:\s*none\)/i.test(q)) fake = false;
+        else if (/\((any-)?pointer:\s*fine\)|\((any-)?hover:\s*hover\)/i.test(q)) fake = true;
+        if (fake !== null) Object.defineProperty(m, 'matches', { get: function () { return fake; } });
+        return m;
+      };
+    } catch (e) {}
   }
 
   var SELECTOR = [
@@ -35,7 +51,7 @@
   var lastUrl = location.href;
 
   function css() {
-    if (document.getElementById('vx-nav')) return;
+    if (document.getElementById('vx-nav') || !document.documentElement) return;
     var s = document.createElement('style');
     s.id = 'vx-nav';
     // ':root body' and the doubled class beat the site's own button styles.
@@ -125,11 +141,27 @@
   }
 
   // Players hide their buttons when the mouse stops; a little mouse movement brings them back.
+  // The Fire TV counts as a touch screen, and there the site's player ignores the mouse: its controls
+  // come up on a tap instead (a single tap, shown about 0.3 s later, once it knows it isn't a double
+  // tap). So when they're away, tap the middle of the player. Returns true if it tapped.
+  var lastTap = 0;
+  function controlsUp() {
+    var bs = document.querySelectorAll('.player-root button[aria-label]');
+    for (var i = 0; i < bs.length; i++) if (/^(play|pause)$/i.test(bs[i].getAttribute('aria-label')) && visible(bs[i])) return true;
+    return false;
+  }
   function wake(video) {
     var root = video.closest('[class*="player"]') || video.parentElement || document.body;
     ['pointermove', 'mousemove'].forEach(function (t) {
       root.dispatchEvent(new MouseEvent(t, { bubbles: true, clientX: innerWidth / 2, clientY: innerHeight / 2 }));
     });
+    var now = Date.now();
+    if (!matchMedia('(pointer: coarse)').matches || now - lastTap < 700 || controlsUp()) return false;
+    var layer = [].filter.call(root.querySelectorAll('div'), function (d) { return d.__click && d.__pointerdown; })[0];
+    if (!layer) return false;
+    lastTap = now;
+    layer.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: innerWidth / 2, clientY: innerHeight / 2 }));
+    return true;
   }
 
   function candidates() {
@@ -414,6 +446,22 @@
     if (n && cur !== n) mark(n, 'down', true);
   }, 1000);
 
+  // The site puts its controls away when the mouse leaves the player. A TV has no mouse, so a show
+  // that starts playing by itself kept them on screen until a key was pressed. Once it's playing and
+  // the remote has been still for a few seconds, tell the player the mouse has gone.
+  var lastLeave = 0;
+  setInterval(function () {
+    var v = on && player();
+    if (!v || v.paused || v.ended || scrub || scope() !== document) return;
+    var now = Date.now();
+    if (now - lastKey < IDLE || now - lastLeave < IDLE) return;
+    if (nextEpisode() || !controlsUp()) return; // offering the next episode, or the controls are already away
+    lastLeave = now;
+    drop();
+    var root = v.closest('.player-root') || v.closest('[class*="player"]') || v.parentElement;
+    root.dispatchEvent(new MouseEvent('mouseleave', { clientX: innerWidth / 2, clientY: innerHeight / 2 }));
+  }, 500);
+
   /* ---------- the player, TV style (like Netflix, Prime Video and Disney+) ----------
    * Watching: OK pauses and brings up the controls with Play/Pause picked. Left and Right scrub along
    * the seek bar, showing the new time above it, and the jump happens a moment after you let go (or
@@ -537,8 +585,9 @@
   }
   setInterval(paintBar, 250);
 
-  css();
-  document.documentElement.setAttribute('data-vx-tv', '');
+  // Very early in a page there may be no <html> yet: then do this once there is.
+  function setup() { css(); document.documentElement.toggleAttribute('data-vx-tv', on); }
+  if (document.documentElement) setup(); else document.addEventListener('readystatechange', setup, { once: true });
 
   window.__vxNav = {
     move: function (dir, repeating) {
@@ -571,12 +620,12 @@
         // (or Play/Pause, coming back from the paused screen).
         if (idle || !alive()) {
           drop();
-          wake(video);
-          // A moment for the site to put its controls back.
+          // A moment for the site to put its controls back (longer after a tap).
+          var tapped = wake(video);
           setTimeout(function () {
             var first = seekBar() || playButton();
             if (first) { mark(first, dir, false); paintBar(); }
-          }, 90);
+          }, tapped ? 420 : 90);
           return 'ok';
         }
         wake(video);
@@ -614,8 +663,8 @@
       // Watching (or on the seek bar): OK pauses or plays, and the controls come up on Play/Pause.
       if (video && (idle || !alive() || isBar(cur))) {
         drop();
-        wake(video);
-        setTimeout(function () { wake(video); var p = playButton(); if (p) mark(p, 'down', false); }, 120);
+        var tapped = wake(video);
+        setTimeout(function () { wake(video); var p = playButton(); if (p) mark(p, 'down', false); }, tapped ? 420 : 120);
         return 'toggle';
       }
       if (video) wake(video);
