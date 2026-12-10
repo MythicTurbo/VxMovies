@@ -397,8 +397,11 @@ return k+','+v.currentTime+','+v.duration})"""
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState)
         } else {
-            val last = prefs.getString("last", null)
-            web.loadUrl(if (last != null && isSite(Uri.parse(last))) last else HOME)
+            // Reopen the last page, unless it was the player: opening the app shouldn't drop you
+            // back into a show. Home has the Continue watching card for that.
+            val last = prefs.getString("last", null)?.let { Uri.parse(it) }
+            val reopen = last != null && isSite(last) && (last.path ?: "").startsWith("/watch/").not()
+            web.loadUrl(if (reopen) last.toString() else HOME)
         }
         if (isTv) scheduleHide()
     }

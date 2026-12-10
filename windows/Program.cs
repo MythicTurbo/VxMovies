@@ -239,7 +239,9 @@ sealed class MainForm : Form
         core.ContextMenuRequested += OnContextMenu;
 
         var last = File.Exists(LastPath) ? File.ReadAllText(LastPath).Trim() : "";
-        core.Navigate(IsSite(last) ? last : Home);
+        // Reopen the last page, unless it was the player: Home has the Continue watching card.
+        var reopen = IsSite(last) && !(Uri.TryCreate(last, UriKind.Absolute, out var lu) && lu.AbsolutePath.StartsWith("/watch/"));
+        core.Navigate(reopen ? last : Home);
     }
 
     // True once the page shows real content: three loaded pictures, a video, or a search box.
