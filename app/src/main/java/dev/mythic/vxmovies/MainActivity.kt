@@ -2,19 +2,31 @@ package dev.mythic.vxmovies
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.ActivityManager
+import android.app.Dialog
+import android.app.PendingIntent
 import android.app.UiModeManager
+import android.content.ComponentCallbacks2
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Message
 import android.os.SystemClock
+import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.InputDevice
@@ -23,7 +35,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerClient
 import android.webkit.ServiceWorkerController
 import android.webkit.WebChromeClient
@@ -33,11 +47,17 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.roundToInt
+import org.json.JSONObject
 
 class MainActivity : Activity() {
 
@@ -45,8 +65,17 @@ class MainActivity : Activity() {
         const val SITE = "cinejoy.pk"
         const val HOME = "https://$SITE/"
         const val BG = 0xFF0B0B0F.toInt()
+
+        /** True once the page shows real content: three loaded pictures, a video, or a search box. */
+        const val READY_JS = "(function(){try{if(document.querySelector('video'))return true;" +
+            "var im=document.images,n=0;for(var i=0;i<im.length;i++){var m=im[i],r=m.getBoundingClientRect();" +
+            "if(r.width>=80&&r.height>=60&&r.bottom>0&&r.top<innerHeight&&m.complete&&m.naturalWidth>0&&++n>=3)return true}" +
+            "var f=document.querySelector('input:not([type=hidden])');" +
+            "return !!(f&&f.getBoundingClientRect().width>0&&document.body.innerText.length>40)}catch(e){return true}})()"
         const val ACCENT = 0xFFFF3D2E.toInt()
         const val SEEK_SECONDS = 10
+        const val RELEASES_API = "https://api.github.com/repos/MythicTurbo/VxMovies/releases/latest"
+        const val ACTION_INSTALLED = "dev.mythic.vxmovies.INSTALLED"
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -88,6 +117,9 @@ return k+','+v.currentTime+','+v.duration})"""
     private var splash: WebView? = null
     private val splashAt = SystemClock.uptimeMillis()
     private val endSplash = Runnable { hideSplash() }
+    private var splashWaiting = false
+    private var webGone = false
+    private var updateChecked = false
 
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
     // The VxMovies look (logos, name, colours), shared with the Windows app; see skin/skin.src.js.
@@ -100,6 +132,11 @@ return k+','+v.currentTime+','+v.duration})"""
             !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     }
     private val density by lazy { resources.displayMetrics.density }
+    private val roomy by lazy {
+        val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        !am.isLowRamDevice && info.totalMem > 1_600_000_000L
+    }
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var lastBack = 0L
@@ -156,10 +193,18 @@ return k+','+v.currentTime+','+v.duration})"""
             setBackgroundColor(BG)
             isFocusable = false
             isVerticalScrollBarEnabled = false
+            webViewClient = object : WebViewClient() {
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (splash === view) splash = null
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    view.destroy()
+                    return true
+                }
+            }
             loadUrl("file:///android_asset/loading.html")
         }
         root.addView(splash, fill())
-        stage.postDelayed(endSplash, 20000)
+        stage.postDelayed(endSplash, 25000)
         root.addView(progress, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP))
         root.addView(hint, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -172,7 +217,7 @@ return k+','+v.currentTime+','+v.duration})"""
         if (isTv && !pointer) cursor.visibility = View.GONE
         if (isTv && !prefs.getBoolean("navHint", false)) {
             prefs.edit().putBoolean("navHint", true).apply()
-            hint.postDelayed({ showHint("Arrows move between items, the middle button opens\nMenu button for more") }, 2500)
+            hint.postDelayed({ showHint("Arrows move, the middle button opens\nLeft at the edge or the Menu button: pages and settings") }, 2500)
         }
         if (!isTv) {
             cursor.visibility = View.GONE
@@ -192,8 +237,9 @@ return k+','+v.currentTime+','+v.duration})"""
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             textZoom = prefs.getInt("textZoom", 100)
             if (prefs.getBoolean("desktop", isTv)) userAgentString = DESKTOP_UA
-            // Draw the page just past the screen edges ahead of time, so scrolling doesn't stutter.
-            if (Build.VERSION.SDK_INT >= 23) offscreenPreRaster = true
+            // Draw the page just past the screen edges ahead of time, so scrolling doesn't stutter. It
+            // costs memory, so only on devices with room to spare (not 1 GB Firesticks).
+            if (Build.VERSION.SDK_INT >= 23 && roomy) offscreenPreRaster = true
         }
         // No scroll bars to fade in and out on every move.
         web.isVerticalScrollBarEnabled = false
@@ -215,6 +261,21 @@ return k+','+v.currentTime+','+v.duration})"""
         }
 
         web.webViewClient = object : WebViewClient() {
+            // On a Firestick short of memory, Android can shut down the engine that draws the page.
+            // Unhandled, that closes the whole app; instead, start the screen again on the same page.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                webGone = true
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.destroy()
+                if (!isFinishing) recreate()
+                return true
+            }
+
+            // The site changes page without reloading: remember each one, so a restart reopens it.
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                if (isSite(Uri.parse(url))) prefs.edit().putString("last", url).apply()
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 request.isForMainFrame && blockNavigation(request.url)
 
@@ -232,10 +293,9 @@ return k+','+v.currentTime+','+v.duration})"""
 
             override fun onPageFinished(view: WebView, url: String) {
                 applySkin(view, url)
-                if (splash != null) {
-                    // Let the logo animation finish its entrance, and the site paint, before revealing it.
-                    stage.removeCallbacks(endSplash)
-                    stage.postDelayed(endSplash, maxOf(400L, 1900L - (SystemClock.uptimeMillis() - splashAt)))
+                if (splash != null && !splashWaiting) {
+                    splashWaiting = true
+                    waitForContent(SystemClock.uptimeMillis())
                 }
                 if (isSite(Uri.parse(url))) prefs.edit().putString("last", url).apply()
             }
@@ -243,6 +303,8 @@ return k+','+v.currentTime+','+v.duration})"""
             @Suppress("OVERRIDE_DEPRECATION")
             override fun onReceivedError(view: WebView, errorCode: Int, description: String?, failingUrl: String?) {
                 view.loadDataWithBaseURL(null, OFFLINE_PAGE, "text/html", "utf-8", null)
+                stage.removeCallbacks(endSplash)
+                hideSplash()
             }
         }
 
@@ -308,6 +370,12 @@ return k+','+v.currentTime+','+v.duration})"""
                         v.stopLoading()
                         decide(Uri.parse(url))
                     }
+
+                    override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        done = true
+                        v.destroy()
+                        return true
+                    }
                 }
                 (resultMsg.obj as WebView.WebViewTransport).webView = probe
                 resultMsg.sendToTarget()
@@ -329,7 +397,10 @@ return k+','+v.currentTime+','+v.duration})"""
     private fun applySkin(view: WebView, url: String) {
         // Both scripts do nothing if they're already running.
         if (isSite(Uri.parse(url))) view.evaluateJavascript(skinJs, null)
-        if (isTv) view.evaluateJavascript(navJs, null)
+        if (isTv) {
+            view.evaluateJavascript(navJs, null)
+            if (pointer) view.evaluateJavascript("window.__vxNav&&__vxNav.show(false)", null)
+        }
     }
 
     /** Our logos in place of the site's, and empty answers for ads and the site's Christmas files. */
@@ -408,11 +479,11 @@ return k+','+v.currentTime+','+v.duration})"""
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                if (down) video("seek", SEEK_SECONDS)
+                if (down) holdSeek(1, event)
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                if (down) video("seek", -SEEK_SECONDS)
+                if (down) holdSeek(-1, event)
                 return true
             }
             KeyEvent.KEYCODE_MENU -> {
@@ -442,8 +513,10 @@ return k+','+v.currentTime+','+v.duration})"""
         web.evaluateJavascript("window.__vxNav?__vxNav.move('$dir',${e.repeatCount > 0}):'none'") { raw ->
             navBusy = false
             when (raw?.trim('"')) {
-                "seek-" -> video("seek", -SEEK_SECONDS)
-                "seek+" -> video("seek", SEEK_SECONDS)
+                "seek-" -> holdSeek(-1, e)
+                "seek+" -> holdSeek(1, e)
+                // Left past the left edge opens the menu, like the side menu in other TV apps.
+                "edge" -> if (dir == "left" && e.repeatCount == 0) showMenu()
                 // A page without the script (an error page, or a player on another site): scroll it.
                 "none", null -> {
                     val dy = when (dir) { "up" -> -1; "down" -> 1; else -> 0 }
@@ -559,6 +632,13 @@ return k+','+v.currentTime+','+v.duration})"""
             web.goBack()
             return
         }
+        // Opened straight onto a film or show (the app reopens where you left off): Back goes Home
+        // first, rather than offering to exit.
+        val here = web.url?.let { Uri.parse(it) }
+        if (here != null && isSite(here) && (here.path ?: "/") != "/") {
+            web.loadUrl(HOME)
+            return
+        }
         val now = SystemClock.uptimeMillis()
         if (now - lastBack < 2000) {
             finish()
@@ -617,7 +697,26 @@ return k+','+v.currentTime+','+v.duration})"""
 
     // ---------- video ----------
 
-    private fun video(action: String, seconds: Int) {
+    private var seekRun = 0
+    private var seekHeldSince = 0L
+    private var lastSeekAt = 0L
+
+    /**
+     * Skipping with the remote. A press skips 10 seconds; holding speeds up: 30-second steps after
+     * a second, then a minute at a time. The bubble shows the total jump and where it lands.
+     */
+    private fun holdSeek(dir: Int, e: KeyEvent) {
+        val now = SystemClock.uptimeMillis()
+        if (e.repeatCount == 0) { seekRun = 0; seekHeldSince = now }
+        else if (now - lastSeekAt < 180) return
+        lastSeekAt = now
+        val held = now - seekHeldSince
+        val step = dir * when { held < 1200 -> SEEK_SECONDS; held < 3500 -> 30; else -> 60 }
+        seekRun += step
+        video("seek", step, seekRun)
+    }
+
+    private fun video(action: String, seconds: Int, run: Int? = null) {
         web.evaluateJavascript("$VIDEO_JS('$action',$seconds)") { raw ->
             val parts = (raw ?: "").trim('"').split(',')
             if (parts.size < 3) {
@@ -637,9 +736,9 @@ return k+','+v.currentTime+','+v.duration})"""
             val label = when (parts[0]) {
                 "play" -> "Playing"
                 "pause" -> "Paused"
-                else -> if (seconds > 0) "+${seconds}s" else "${seconds}s"
+                else -> (if ((run ?: seconds) >= 0) "+" else "-") + clock(Math.abs(run ?: seconds).toDouble())
             }
-            showHint("$label   $time / $total")
+            showHint(if (parts[0] == "seek") "$label   \u2192  $time / $total" else "$label   $time / $total")
         }
     }
 
@@ -667,44 +766,175 @@ return k+','+v.currentTime+','+v.duration})"""
 
     // ---------- menu ----------
 
-    private fun showMenu() {
-        val desktop = prefs.getBoolean("desktop", isTv)
-        val items = mutableListOf("Home", "Reload", "Go back", "Go forward", "Bigger text", "Smaller text",
-            if (desktop) "Use the phone version of the site" else "Use the computer version of the site")
-        if (isTv) items.add(if (pointer) "Use the remote highlight (no pointer)" else "Use a mouse pointer")
-        val blocked = lastBlocked
-        if (blocked != null) items.add("Allow ${blocked.host} and open it")
-        items.add("Exit")
+    private var menu: Dialog? = null
 
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(R.string.app_name)
-            .setItems(items.toTypedArray()) { _, which ->
-                val item = items[which]
-                when {
-                    item == "Home" -> web.loadUrl(HOME)
-                    item == "Reload" -> web.reload()
-                    item == "Go back" -> if (web.canGoBack()) web.goBack()
-                    item == "Go forward" -> if (web.canGoForward()) web.goForward()
-                    item == "Bigger text" -> setTextZoom(web.settings.textZoom + 15)
-                    item == "Smaller text" -> setTextZoom(web.settings.textZoom - 15)
-                    item == "Use a mouse pointer" -> setPointer(true)
-                    item == "Use the remote highlight (no pointer)" -> setPointer(false)
-                    item.startsWith("Use the") -> {
-                        prefs.edit().putBoolean("desktop", !desktop).apply()
-                        web.settings.userAgentString = if (desktop) null else DESKTOP_UA
-                        web.reload()
-                    }
-                    item.startsWith("Allow") && blocked != null -> {
-                        val allowed = HashSet(prefs.getStringSet("allowed", emptySet())!!)
-                        blocked.host?.let { allowed.add(it) }
-                        prefs.edit().putStringSet("allowed", allowed).apply()
-                        lastBlocked = null
-                        web.loadUrl(blocked.toString())
-                    }
-                    item == "Exit" -> finish()
-                }
+    private class MenuItem(val label: String, val current: Boolean = false, val action: () -> Unit)
+
+    /** The VxMovies menu: a panel that slides in from the left, with the site's pages and app options. */
+    private fun showMenu() {
+        if (menu?.isShowing == true) return
+        val desktop = prefs.getBoolean("desktop", isTv)
+        val url = web.url?.let { Uri.parse(it) }
+        val path = if (url != null && isSite(url)) url.path ?: "/" else ""
+        val browse = listOf(
+            MenuItem("Home", path == "/") { goTo("/") },
+            MenuItem("Movies", path.startsWith("/movies")) { goTo("/movies") },
+            MenuItem("Series", path.startsWith("/series")) { goTo("/series") },
+            MenuItem("My List", path.startsWith("/lists")) { goTo("/lists") },
+            MenuItem("Search", path.startsWith("/search")) { goTo("search") },
+            MenuItem("Account and settings") { goTo("you") }
+        )
+        val app = mutableListOf(
+            MenuItem("Reload") { web.reload() },
+            MenuItem("Bigger text") { setTextZoom(web.settings.textZoom + 15) },
+            MenuItem("Smaller text") { setTextZoom(web.settings.textZoom - 15) },
+            MenuItem(if (desktop) "Use the phone layout" else "Use the computer layout") {
+                prefs.edit().putBoolean("desktop", !desktop).apply()
+                web.settings.userAgentString = if (desktop) null else DESKTOP_UA
+                web.reload()
             }
-            .show()
+        )
+        if (isTv) app.add(MenuItem(if (pointer) "Use the remote highlight" else "Use a mouse pointer") { setPointer(!pointer) })
+        lastBlocked?.let { blocked ->
+            app.add(MenuItem("Allow ${blocked.host} and open it") {
+                val allowed = HashSet(prefs.getStringSet("allowed", emptySet())!!)
+                blocked.host?.let { allowed.add(it) }
+                prefs.edit().putStringSet("allowed", allowed).apply()
+                lastBlocked = null
+                web.loadUrl(blocked.toString())
+            })
+        }
+        app.add(MenuItem("Exit") { finish() })
+
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(26), dp(16), dp(22))
+        }
+
+        // Header: the logo and the name, "Vx" in red.
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, 0, dp(18))
+        }
+        header.addView(ImageView(this).apply { setImageResource(R.drawable.ic_launcher_foreground) },
+            LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = -dp(8) })
+        header.addView(TextView(this).apply {
+            text = SpannableString("VxMovies").apply {
+                setSpan(ForegroundColorSpan(ACCENT), 0, 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        })
+        list.addView(header)
+
+        var first: View? = null
+        var currentRow: View? = null
+        fun section(title: String, items: List<MenuItem>) {
+            list.addView(TextView(this).apply {
+                text = title.uppercase()
+                setTextColor(0x73FFFFFF)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                letterSpacing = 0.14f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(dp(14), dp(10), 0, dp(6))
+            })
+            for (item in items) {
+                val row = TextView(this).apply {
+                    text = item.label
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                    typeface = Typeface.create(if (item.current) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+                    setTextColor(ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                        intArrayOf(Color.WHITE, Color.WHITE, if (item.current) 0xFFFF6B5E.toInt() else 0xC8FFFFFF.toInt())
+                    ))
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    isFocusable = true
+                    isClickable = true
+                    background = menuRowBackground()
+                    setOnClickListener {
+                        dialog.dismiss()
+                        item.action()
+                    }
+                }
+                list.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(2) })
+                if (first == null) first = row
+                if (item.current) currentRow = row
+            }
+        }
+        section("Browse", browse)
+        section("App", app)
+
+        val panelWidth = dp(300)
+        val panel = FrameLayout(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFA16161C.toInt(), 0xFA0B0B0F.toInt()))
+            addView(ScrollView(this@MainActivity).apply {
+                isVerticalScrollBarEnabled = false
+                addView(list)
+            }, fill())
+            // A faint line down the right edge.
+            addView(View(this@MainActivity).apply { setBackgroundColor(0x14FFFFFF) },
+                FrameLayout.LayoutParams(dp(1), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END))
+        }
+        dialog.setContentView(panel)
+        dialog.window?.apply {
+            setLayout(panelWidth, ViewGroup.LayoutParams.MATCH_PARENT)
+            setGravity(Gravity.START)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.6f)
+        }
+        // Right or the Menu button again closes it, as Back does.
+        dialog.setOnKeyListener { _, code, ev ->
+            when {
+                code == KeyEvent.KEYCODE_DPAD_RIGHT && ev.action == KeyEvent.ACTION_DOWN -> { dialog.dismiss(); true }
+                code == KeyEvent.KEYCODE_MENU && ev.action == KeyEvent.ACTION_UP -> { dialog.dismiss(); true }
+                else -> false
+            }
+        }
+        dialog.setOnDismissListener { menu = null }
+        menu = dialog
+        dialog.show()
+        panel.translationX = -panelWidth.toFloat()
+        panel.animate().translationX(0f).setDuration(220).setInterpolator(DecelerateInterpolator()).start()
+        (currentRow ?: first)?.requestFocus()
+    }
+
+    /** A rounded red highlight for the menu row that's selected. */
+    private fun menuRowBackground() = StateListDrawable().apply {
+        val on = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(0x33FF3D2E)
+            setStroke(dp(2), ACCENT)
+        }
+        addState(intArrayOf(android.R.attr.state_focused), on)
+        addState(intArrayOf(android.R.attr.state_pressed), on)
+        addState(intArrayOf(), GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.TRANSPARENT) })
+    }
+
+    /**
+     * Opens one of the site's pages. The site's own tab bar (hidden on the TV) does it instantly,
+     * without a reload; "search" and "you" are buttons there rather than links.
+     */
+    private fun goTo(where: String) {
+        val js = "(function(w){var b=document.querySelector('.mobile-nav-bar'),t=null;" +
+            "if(w==='search')t=b&&b.querySelector('button:not([aria-label])');" +
+            "else if(w==='you')t=b&&b.querySelector('button[aria-label=\"You\"]');" +
+            "else t=(b&&b.querySelector('a[href=\"'+w+'\"]'))||document.querySelector('a[href=\"'+w+'\"]');" +
+            "if(t){t.click();return 'ok'}return 'none'})('$where')"
+        val onSite = web.url?.let { isSite(Uri.parse(it)) } == true
+        if (!onSite) { web.loadUrl(if (where.startsWith("/")) "https://$SITE$where" else HOME); return }
+        web.evaluateJavascript(js) { raw ->
+            if (raw?.trim('"') == "ok") return@evaluateJavascript
+            when (where) {
+                "search" -> web.loadUrl("https://$SITE/search")
+                "you" -> showHint("Account and settings aren't on this page")
+                else -> web.loadUrl("https://$SITE$where")
+            }
+        }
     }
 
     private fun setTextZoom(zoom: Int) {
@@ -727,9 +957,234 @@ return k+','+v.currentTime+','+v.duration})"""
 
     private fun dp(v: Int) = (v * density).roundToInt()
 
+    /**
+     * The page file arriving isn't the page being ready: the site then builds itself and loads its
+     * posters. Keep the loading screen up until pictures are actually showing (or 12 seconds pass).
+     */
+    private fun waitForContent(since: Long) {
+        if (splash == null) return
+        web.evaluateJavascript(READY_JS) { raw ->
+            val now = SystemClock.uptimeMillis()
+            if (raw == "true" || now - since > 12000) {
+                // Give the logo animation time to play its entrance, then a moment for the page to settle.
+                stage.removeCallbacks(endSplash)
+                stage.postDelayed(endSplash, maxOf(350L, 2200L - (now - splashAt)))
+            } else {
+                stage.postDelayed({ waitForContent(since) }, 300)
+            }
+        }
+    }
+
+    // ---------- updates ----------
+
+    private class Update(val version: String, val apk: String)
+
+    private var pendingUpdate: Update? = null
+    private var installWaiting = false
+    private var updateDialog: Dialog? = null
+    private var updateText: TextView? = null
+
+    private fun currentVersion(): String =
+        try { packageManager.getPackageInfo(packageName, 0).versionName ?: "0" } catch (e: Exception) { "0" }
+
+    private fun newer(a: String, b: String): Boolean {
+        val x = a.split('.').map { it.toIntOrNull() ?: 0 }
+        val y = b.split('.').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val d = x.getOrElse(i) { 0 } - y.getOrElse(i) { 0 }
+            if (d != 0) return d > 0
+        }
+        return false
+    }
+
+    /** Asks GitHub once per launch whether there's a newer VxMovies, and offers it. */
+    private fun checkForUpdate() {
+        Thread {
+            try {
+                val conn = URL(RELEASES_API).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", "VxMovies")
+                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val version = json.getString("tag_name").removePrefix("v")
+                val assets = json.getJSONArray("assets")
+                var apk: String? = null
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    if (a.getString("name").endsWith(".apk")) apk = a.getString("browser_download_url")
+                }
+                if (apk != null && newer(version, currentVersion())) {
+                    val update = Update(version, apk)
+                    runOnUiThread { if (!isFinishing) offerUpdate(update) }
+                }
+            } catch (e: Exception) {
+                // No internet or GitHub unreachable: try again next time.
+            }
+        }.start()
+    }
+
+    private fun offerUpdate(update: Update) {
+        pendingUpdate = update
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(26), dp(22), dp(26), dp(22))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(0xF7141419.toInt())
+                setStroke(dp(1), 0x1FFFFFFF)
+            }
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(ImageView(this).apply { setImageResource(R.drawable.ic_launcher_foreground) },
+            LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = -dp(10) })
+        head.addView(TextView(this).apply {
+            text = "Update available"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        })
+        box.addView(head)
+        val body = TextView(this).apply {
+            text = "VxMovies ${update.version} is ready to install. Your logins, lists and settings stay as they are."
+            setTextColor(0xB3FFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setLineSpacing(0f, 1.15f)
+            setPadding(0, dp(10), 0, dp(18))
+        }
+        updateText = body
+        box.addView(body)
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        fun button(label: String, primary: Boolean, onClick: () -> Unit) = TextView(this).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(if (primary) Color.WHITE else 0xCCFFFFFF.toInt())
+            setPadding(dp(20), dp(11), dp(20), dp(11))
+            isFocusable = true
+            isClickable = true
+            background = StateListDrawable().apply {
+                val r = dp(24).toFloat()
+                val focus = GradientDrawable().apply { cornerRadius = r; setColor(if (primary) ACCENT else 0x33FFFFFF); setStroke(dp(2), Color.WHITE) }
+                addState(intArrayOf(android.R.attr.state_focused), focus)
+                addState(intArrayOf(android.R.attr.state_pressed), focus)
+                addState(intArrayOf(), GradientDrawable().apply { cornerRadius = r; setColor(if (primary) ACCENT else 0x14FFFFFF) })
+            }
+            setOnClickListener { onClick() }
+        }
+        val later = button("Later", false) { dialog.dismiss() }
+        val now = button("Update now", true) {
+            buttons.visibility = View.GONE
+            dialog.setCancelable(false)
+            startUpdate(update)
+        }
+        buttons.addView(later)
+        buttons.addView(now, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { marginStart = dp(12) })
+        box.addView(buttons)
+        dialog.setContentView(box)
+        dialog.window?.apply {
+            setLayout(minOf(dp(460), (resources.displayMetrics.widthPixels * 0.9).toInt()), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.CENTER)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.6f)
+        }
+        dialog.setOnDismissListener { updateDialog = null; updateText = null }
+        updateDialog = dialog
+        dialog.show()
+        now.requestFocus()
+    }
+
+    private fun canInstall() = Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()
+
+    private fun startUpdate(update: Update) {
+        if (!canInstall()) {
+            // Android 8 and newer ask once whether VxMovies may install apps.
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                installWaiting = true
+                updateText?.text = "Turn on \"Allow from this source\" for VxMovies, then press Back to carry on."
+                return
+            } catch (e: Exception) {
+                // No such settings screen (some Fire TV versions): Android asks during the install instead.
+            }
+        }
+        downloadUpdate(update)
+    }
+
+    /** Streams the new APK straight into Android's installer, showing progress, then asks to install. */
+    private fun downloadUpdate(update: Update) {
+        updateText?.text = "Downloading the update..."
+        Thread {
+            try {
+                val conn = URL(update.apk).openConnection() as HttpURLConnection
+                conn.connectTimeout = 10000
+                conn.readTimeout = 20000
+                conn.setRequestProperty("User-Agent", "VxMovies")
+                val size = conn.contentLength.toLong()
+                val installer = packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                val id = installer.createSession(params)
+                installer.openSession(id).use { session ->
+                    session.openWrite("VxMovies.apk", 0, if (size > 0) size else -1).use { out ->
+                        conn.inputStream.use { input ->
+                            val buf = ByteArray(64 * 1024)
+                            var done = 0L
+                            var shown = -1
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                done += n
+                                val pct = if (size > 0) (done * 100 / size).toInt() else -1
+                                if (pct != shown && pct >= 0) {
+                                    shown = pct
+                                    runOnUiThread { updateText?.text = "Downloading the update... $pct%" }
+                                }
+                            }
+                        }
+                        session.fsync(out)
+                    }
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                    val pending = PendingIntent.getActivity(this, 7,
+                        Intent(this, MainActivity::class.java).setAction(ACTION_INSTALLED), flags)
+                    session.commit(pending.intentSender)
+                }
+                runOnUiThread { updateText?.text = "Installing... choose Install, then Open when it's done." }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    updateDialog?.dismiss()
+                    showHint("Couldn't download the update. Try again later, or use vxmovie.s.gy/apk in Downloader.")
+                }
+            }
+        }.start()
+    }
+
+    /** Android's installer reporting back: it may need you to confirm first. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action != ACTION_INSTALLED) return
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                    else intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                if (confirm != null) startActivity(confirm)
+            }
+            PackageInstaller.STATUS_SUCCESS -> updateDialog?.dismiss()
+            else -> {
+                updateDialog?.dismiss()
+                val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                showHint("The update didn't install" + (if (why.isNullOrBlank()) "" else ": $why"))
+            }
+        }
+    }
+
     private fun hideSplash() {
         val v = splash ?: return
         splash = null
+        if (!updateChecked) { updateChecked = true; stage.postDelayed({ checkForUpdate() }, 2500) }
         progress.alpha = 0f
         v.animate().alpha(0f).setDuration(450).withEndAction {
             (v.parent as? ViewGroup)?.removeView(v)
@@ -755,10 +1210,19 @@ return k+','+v.currentTime+','+v.duration})"""
     override fun onResume() {
         super.onResume()
         web.onResume()
+        if (installWaiting && canInstall()) { installWaiting = false; pendingUpdate?.let { downloadUpdate(it) } }
+    }
+
+    /** Android says memory is short: let go of the page's picture cache before it has to close the page. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !webGone) web.clearCache(false)
     }
 
     override fun onDestroy() {
-        web.destroy()
+        if (!webGone) web.destroy()
+        splash?.destroy()
+        splash = null
         super.onDestroy()
     }
 }

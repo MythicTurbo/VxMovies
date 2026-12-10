@@ -281,6 +281,110 @@
     });
   }
 
+  /* ---------- "Continue watching" card when the app opens ---------- */
+
+  // Once per app launch: if you were part-way through something, offer to jump straight back in.
+  // Reads the site's own saved progress (Cinejoy::Progress in localStorage).
+  function resumeCard() {
+    if (window.top !== window || /^\/watch\//.test(location.pathname)) return;
+    try { if (sessionStorage.getItem('vx_resume')) return; sessionStorage.setItem('vx_resume', '1'); } catch (e) { return; }
+    var items;
+    try { items = JSON.parse(localStorage.getItem('Cinejoy::Progress')).state.items; } catch (e) { return; }
+    var best = null;
+    Object.keys(items || {}).forEach(function (id) {
+      var it = items[id], p, url, sub = '', when;
+      if (!it) return;
+      if (it.type === 'movie' && it.progress) {
+        p = it.progress; when = it.updatedAt; url = '/watch/movie/' + id;
+      } else if (it.episodes) {
+        var ep = null;
+        Object.keys(it.episodes).forEach(function (k) {
+          var e = it.episodes[k];
+          if (e && e.progress && (!ep || (e.updatedAt || 0) > (ep.updatedAt || 0))) ep = e;
+        });
+        var season = ep && it.seasons && it.seasons[ep.seasonId];
+        if (!ep || !season) return;
+        p = ep.progress; when = ep.updatedAt || it.updatedAt;
+        url = '/watch/tv/' + id + '/' + season.number + '/' + ep.number;
+        sub = 'S' + season.number + ' E' + ep.number + (ep.title ? ' · ' + ep.title : '');
+      } else return;
+      var left = p.duration - p.watched;
+      if (!(p.duration > 0) || p.watched < 60 || left < 120 || left < p.duration * 0.03) return; // barely started or done
+      if (Date.now() - (when || 0) > 21 * 864e5) return; // a few weeks old: not worth asking
+      if (!best || when > best.when) best = { it: it, url: url, sub: sub, when: when, left: left, frac: p.watched / p.duration };
+    });
+    if (!best) return;
+
+    var mins = Math.round(best.left / 60);
+    var leftText = (mins >= 60 ? Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm' : mins + 'm') + ' left';
+    var css = document.createElement('style');
+    css.textContent =
+      '.vx-resume{position:fixed;z-index:2147483000;left:32px;bottom:32px;width:min(470px,calc(100vw - 24px));display:flex;' +
+      'gap:16px;padding:14px;border-radius:20px;background:rgba(18,18,24,.94);border:1px solid rgba(255,255,255,.08);' +
+      'box-shadow:0 18px 50px rgba(0,0,0,.6);color:#fff;font-family:inherit;opacity:0;transform:translateY(16px);' +
+      'transition:opacity .35s ease,transform .45s cubic-bezier(.2,.8,.3,1)}' +
+      '.vx-resume.in{opacity:1;transform:none}' +
+      '.vx-resume .pic{flex:none;width:150px;aspect-ratio:16/9;border-radius:12px;background:#222 center/cover no-repeat;position:relative;overflow:hidden}' +
+      '.vx-resume .pic i{position:absolute;left:0;bottom:0;height:3px;background:#ff3d2e}' +
+      '.vx-resume .txt{min-width:0;flex:1;display:flex;flex-direction:column;justify-content:center}' +
+      '.vx-resume .k{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#ff5a4a;font-weight:600}' +
+      '.vx-resume .t{font-size:17px;font-weight:700;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.vx-resume .s{font-size:13px;color:rgba(255,255,255,.6);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.vx-resume .b{display:flex;gap:8px;margin-top:10px}' +
+      '.vx-resume .b a,.vx-resume .b button{font:inherit;font-size:14px;font-weight:600;border-radius:999px;padding:8px 16px;' +
+      'border:0;cursor:pointer;text-decoration:none;line-height:1.2}' +
+      '.vx-resume .go{background:#fff;color:#0b0b0f}.vx-resume .no{background:rgba(255,255,255,.1);color:#fff}' +
+      '@media (max-width:640px){.vx-resume{left:12px;bottom:96px}.vx-resume .pic{width:112px}}';
+    document.head.appendChild(css);
+
+    var box = document.createElement('div');
+    box.className = 'vx-resume';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'Continue watching');
+    var pic = document.createElement('div');
+    pic.className = 'pic';
+    if (best.it.backdrop || best.it.poster) pic.style.backgroundImage = 'url("' + (best.it.backdrop || best.it.poster) + '")';
+    var bar = document.createElement('i');
+    bar.style.width = Math.round(best.frac * 100) + '%';
+    pic.appendChild(bar);
+    var txt = document.createElement('div');
+    txt.className = 'txt';
+    function line(cls, text) { var d = document.createElement('div'); d.className = cls; d.textContent = text; txt.appendChild(d); }
+    line('k', 'Continue watching');
+    line('t', best.it.title || '');
+    line('s', (best.sub ? best.sub + '  ·  ' : '') + leftText);
+    var row = document.createElement('div');
+    row.className = 'b';
+    var go = document.createElement('a');
+    go.className = 'go';
+    go.href = best.url; // a real link, so the site opens it instantly without reloading
+    go.textContent = '▶  Resume';
+    var no = document.createElement('button');
+    no.className = 'no';
+    no.type = 'button';
+    no.textContent = 'Not now';
+    row.appendChild(go);
+    row.appendChild(no);
+    txt.appendChild(row);
+    box.appendChild(pic);
+    box.appendChild(txt);
+    document.body.appendChild(box);
+    requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.add('in'); }); });
+
+    var timer;
+    function close() {
+      clearTimeout(timer);
+      document.removeEventListener('keydown', onKey, true);
+      box.classList.remove('in');
+      setTimeout(function () { box.remove(); css.remove(); }, 450);
+    }
+    function onKey(e) { if (e.key === 'Escape') close(); }
+    go.addEventListener('click', function () { setTimeout(close, 50); });
+    no.addEventListener('click', close);
+    document.addEventListener('keydown', onKey, true);
+    timer = setTimeout(close, 20000);
+  }
+
   function start() {
     keepLast();
     applyTheme();
@@ -317,6 +421,9 @@
     });
     // The theme colours live in <html style>: watch just that one element's style.
     new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+
+    // Wait for the loading screen to clear before offering to resume.
+    setTimeout(resumeCard, 2800);
 
     // Lazy route styles can finish loading without a DOM change we see; catch up a few times.
     var tries = 0, t = setInterval(function () { soon(); if (++tries > 10) clearInterval(t); }, 1500);

@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The in-app "Update available" button installs new versions of VxMovies itself. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- A TV app: no touchscreen needed, and it shows up in the Fire TV / Android TV launcher. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />

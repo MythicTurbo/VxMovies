@@ -27,9 +27,8 @@ Every push to `main` builds both on GitHub and publishes a release. These links 
 | Center | Open or press the highlighted item. On a text box it brings up the keyboard. |
 | Back | Close a pop-up, jump back to the top if you've scrolled down, then go back a page. Press twice on the first page to exit. |
 | Play/Pause | Play or pause the video. |
-| Rewind / Fast-forward | Skip back or forward 10 seconds. |
-| Left at the left edge | Jump to the menu bar at the bottom (Home, Movies, Series, My List, Search, Settings). Up goes back to the page. |
-| Menu | Home, Reload, Back/Forward, text size, phone or computer layout, mouse pointer on/off, allow a blocked site. |
+| Rewind / Fast-forward | Skip back or forward 10 seconds; hold to go faster (30 seconds, then a minute at a time). |
+| Menu, or Left at the left edge | Open the VxMovies menu: Home, Movies, Series, My List, Search, Account and settings, plus reload, text size, layout, mouse pointer on/off and allowing a blocked site. Right or Back closes it. |
 
 While a video plays, Left and Right skip 10 seconds and Center plays or pauses. Up or Down brings up the
 player's buttons (subtitles, servers, full screen) to move between; Back or a few seconds' rest puts them away.
@@ -58,3 +57,10 @@ Shared by both apps:
 - `app/`: the Android app (Kotlin, WebView). `app/release.keystore` is a fixed key so new APKs install over old ones.
 - `windows/`: the Windows app (C#, WebView2).
 - `.github/workflows/build.yml`: builds both and publishes the release.
+
+## Extras
+
+- **Updates:** when a new version is out, the app offers it when it opens. On the Firestick, allow VxMovies to install apps the first time; after that it's one click. The PC app downloads the new VxMovies.exe, swaps it in and restarts.
+- **Continue watching:** if you were part-way through something, a card offers to resume it when the app opens.
+- **Next episode:** near the end of an episode, the highlight jumps to Next Episode, so one press plays it.
+- **PC:** the window keeps its size and place, F11 is full screen, and the keyboard's media keys play, pause and skip.

@@ -2,7 +2,7 @@ name: Build VxMovies
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   workflow_dispatch:
 
 permissions:
@@ -55,6 +55,8 @@ jobs:
           path: out/VxMovies.exe
 
   release:
+    # Only main publishes a release; the next branch just checks that both apps build.
+    if: github.ref == 'refs/heads/main'
     needs: [android, windows]
     runs-on: ubuntu-latest
     steps:
@@ -76,6 +78,8 @@ jobs:
           **Firestick:** in the Downloader app, enter `vxmovie.s.gy/apk`
 
           **PC:** download from `vxmovie.s.gy/exe`
+
+          From version 1.0.9 on, the app tells you when there's a new version and installs it itself.
           NOTES
           sed -i 's/^          //' notes.md
           gh release create "v$V" VxMovies.apk VxMovies.exe \

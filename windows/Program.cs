@@ -12,6 +12,8 @@ static class Program
     static void Main()
     {
         ApplicationConfiguration.Initialize();
+        // Left behind by the last update.
+        try { File.Delete(Environment.ProcessPath + ".old"); } catch (Exception) { }
         Application.Run(new MainForm());
     }
 }
@@ -35,6 +37,27 @@ sealed class MainForm : Form
           addEventListener('keydown', function (e) {
             if (e.key === 'F11') { e.preventDefault(); chrome.webview.postMessage('F11'); }
             else if (e.key === 'Escape' && !document.fullscreenElement) chrome.webview.postMessage('Escape');
+          }, true);
+          // Keyboard media keys (and the Windows volume pop-up's buttons): play/pause works on its own;
+          // next goes to the next episode when there is one, and the skip keys jump 10 seconds.
+          document.addEventListener('play', function (e) {
+            var v = e.target, ms = navigator.mediaSession;
+            if (!ms || !v || v.tagName !== 'VIDEO') return;
+            function next() {
+              var bs = document.querySelectorAll('button');
+              for (var i = 0; i < bs.length; i++) {
+                var t = (bs[i].getAttribute('aria-label') || bs[i].textContent || '').trim();
+                if (/^next episode$/i.test(t)) { bs[i].click(); return; }
+              }
+              v.currentTime += 30;
+            }
+            var acts = {
+              nexttrack: next,
+              previoustrack: function () { v.currentTime = Math.max(0, v.currentTime - 30); },
+              seekforward: function () { v.currentTime += 10; },
+              seekbackward: function () { v.currentTime = Math.max(0, v.currentTime - 10); }
+            };
+            for (var k in acts) { try { ms.setActionHandler(k, acts[k]); } catch (err) {} }
           }, true);
         })();
         """;
@@ -71,6 +94,38 @@ sealed class MainForm : Form
     Rectangle savedBounds;
 
     string LastPath => Path.Combine(dataDir, "last.txt");
+    string WindowPath => Path.Combine(dataDir, "window.txt");
+
+    // ---------- window size and place, kept between runs ----------
+
+    void RestoreWindow()
+    {
+        try
+        {
+            var p = File.ReadAllText(WindowPath).Split(',').Select(int.Parse).ToArray();
+            var r = new Rectangle(p[0], p[1], p[2], p[3]);
+            // Only if it's still on a screen (a monitor may have been unplugged since).
+            if (r.Width >= MinimumSize.Width && r.Height >= MinimumSize.Height &&
+                Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(r)))
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = r;
+            }
+            if (p.Length > 4 && p[4] == 1) WindowState = FormWindowState.Maximized;
+        }
+        catch (Exception) { }
+    }
+
+    void SaveWindow()
+    {
+        try
+        {
+            var state = fullscreen ? savedState : WindowState;
+            var r = fullscreen ? savedBounds : state == FormWindowState.Normal ? Bounds : RestoreBounds;
+            File.WriteAllText(WindowPath, $"{r.X},{r.Y},{r.Width},{r.Height},{(state == FormWindowState.Maximized ? 1 : 0)}");
+        }
+        catch (Exception) { }
+    }
     string AllowedPath => Path.Combine(dataDir, "allowed.txt");
 
     public MainForm()
@@ -113,6 +168,8 @@ sealed class MainForm : Form
             PlaceHint();
         };
         SizeBar();
+        RestoreWindow();
+        FormClosing += (_, _) => SaveWindow();
         Load += async (_, _) => await StartAsync();
     }
 
@@ -180,18 +237,121 @@ sealed class MainForm : Form
         core.Navigate(IsSite(last) ? last : Home);
     }
 
+    // True once the page shows real content: three loaded pictures, a video, or a search box.
+    const string ReadyJs = "(function(){try{if(document.querySelector('video'))return true;" +
+        "var im=document.images,n=0;for(var i=0;i<im.length;i++){var m=im[i],r=m.getBoundingClientRect();" +
+        "if(r.width>=80&&r.height>=60&&r.bottom>0&&r.top<innerHeight&&m.complete&&m.naturalWidth>0&&++n>=3)return true}" +
+        "var f=document.querySelector('input:not([type=hidden])');" +
+        "return !!(f&&f.getBoundingClientRect().width>0&&document.body.innerText.length>40)}catch(e){return true}})()";
+
     async Task HideSplashAsync()
     {
         var s = splash;
         if (s == null) return;
         splash = null;
-        // Let the logo finish its entrance and the site paint, then fade out.
-        var wait = 1900 - (int)(DateTime.UtcNow - started).TotalMilliseconds;
+        // The page file arriving isn't the page being ready: wait until its pictures are showing
+        // (up to 12 seconds), and let the logo finish its entrance, then fade out.
+        var since = DateTime.UtcNow;
+        while ((DateTime.UtcNow - since).TotalMilliseconds < 12000)
+        {
+            string ready;
+            try { ready = await web.ExecuteScriptAsync(ReadyJs); } catch (Exception) { break; }
+            if (ready == "true") break;
+            await Task.Delay(300);
+        }
+        var wait = 2200 - (int)(DateTime.UtcNow - started).TotalMilliseconds;
         await Task.Delay(Math.Max(400, wait));
         try { await s.ExecuteScriptAsync("document.body.classList.add('out')"); } catch (Exception) { }
         await Task.Delay(480);
         Controls.Remove(s);
         s.Dispose();
+        await Task.Delay(2500);
+        await CheckForUpdateAsync();
+    }
+
+    // ---------- updates ----------
+
+    const string ReleasesApi = "https://api.github.com/repos/MythicTurbo/VxMovies/releases/latest";
+
+    static bool Newer(string a, string b)
+    {
+        var x = a.Split('.').Select(t => int.TryParse(t, out var n) ? n : 0).ToArray();
+        var y = b.Split('.').Select(t => int.TryParse(t, out var n) ? n : 0).ToArray();
+        for (var i = 0; i < Math.Max(x.Length, y.Length); i++)
+        {
+            var d = (i < x.Length ? x[i] : 0) - (i < y.Length ? y[i] : 0);
+            if (d != 0) return d > 0;
+        }
+        return false;
+    }
+
+    /// <summary>Once per run: if GitHub has a newer VxMovies.exe, offer to swap it in and restart.</summary>
+    async Task CheckForUpdateAsync()
+    {
+        string version, url;
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("VxMovies");
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync(ReleasesApi));
+            version = doc.RootElement.GetProperty("tag_name").GetString()!.TrimStart('v');
+            url = doc.RootElement.GetProperty("assets").EnumerateArray()
+                .Select(a => a.GetProperty("browser_download_url").GetString() ?? "")
+                .FirstOrDefault(u => u.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) ?? "";
+        }
+        catch (Exception) { return; } // offline or GitHub unreachable: try next time
+        var current = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0";
+        if (url.Length == 0 || !Newer(version, current)) return;
+
+        var update = new TaskDialogButton("Update now");
+        var page = new TaskDialogPage
+        {
+            Caption = "VxMovies",
+            Heading = "Update available",
+            Text = $"VxMovies {version} is ready. It downloads, replaces this copy and restarts. Your logins and settings stay.",
+            Icon = new TaskDialogIcon(Icon!),
+            Buttons = { update, new TaskDialogButton("Later") },
+            DefaultButton = update
+        };
+        if (TaskDialog.ShowDialog(this, page) != update) return;
+
+        var exe = Environment.ProcessPath!;
+        var fresh = exe + ".new";
+        try
+        {
+            using (var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
+            {
+                response.EnsureSuccessStatusCode();
+                var size = response.Content.Headers.ContentLength ?? 0;
+                await using var input = await response.Content.ReadAsStreamAsync();
+                await using var output = File.Create(fresh);
+                var buffer = new byte[81920];
+                long done = 0;
+                var shown = -1;
+                int n;
+                while ((n = await input.ReadAsync(buffer)) > 0)
+                {
+                    await output.WriteAsync(buffer.AsMemory(0, n));
+                    done += n;
+                    var pct = size > 0 ? (int)(done * 100 / size) : -1;
+                    if (pct != shown && pct >= 0) { shown = pct; ShowHint($"Downloading the update... {pct}%"); }
+                }
+            }
+            // A running program can be renamed, just not overwritten: move this one aside, put the new
+            // one in its place, start it and close. The old copy is deleted on the next start.
+            var old = exe + ".old";
+            if (File.Exists(old)) File.Delete(old);
+            File.Move(exe, old);
+            File.Move(fresh, exe);
+            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+            Close();
+        }
+        catch (Exception)
+        {
+            try { File.Delete(fresh); } catch (Exception) { }
+            ShowHint("Couldn't update here. Opening the download page instead.");
+            Process.Start(new ProcessStartInfo("https://vxmovie.s.gy/exe") { UseShellExecute = true });
+        }
     }
 
     // ---------- blocking and logos ----------

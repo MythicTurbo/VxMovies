@@ -38,15 +38,21 @@
     if (document.getElementById('vx-nav')) return;
     var s = document.createElement('style');
     s.id = 'vx-nav';
+    // ':root body' and the doubled class beat the site's own button styles.
     s.textContent =
-      // A soft red ring with a gentle glow. It's drawn once per move (no animation on the glow itself),
-      // so it stays cheap on the Firestick.
-      '.vx-focus{outline:none!important;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 0 4px #ff3d2e,' +
-      '0 0 22px 4px rgba(255,61,46,.45)!important}' +
-      '.vx-soft{border-radius:10px!important}' +
-      // Posters and tiles: the ring sits on the picture (not picture + title) and the card lifts a little.
-      '.vx-lift{transform:scale(1.07)!important;transition:transform .18s cubic-bezier(.2,.8,.3,1)!important;' +
-      'z-index:5;position:relative}';
+      // The highlight: a thick red ring with a small gap, and a soft red glow. Drawn once per move.
+      ':root body .vx-focus.vx-focus{outline:3px solid #ff3d2e!important;outline-offset:3px!important;' +
+      'box-shadow:0 0 24px 6px rgba(255,61,46,.45)!important}' +
+      ':root body .vx-ring.vx-ring{outline-offset:2px!important}' +
+      ':root body .vx-soft.vx-soft{border-radius:10px!important}' +
+      // Buttons grow a little; posters and tiles lift with the ring on the picture only.
+      ':root body .vx-press.vx-press{scale:1.06!important;transition:scale .18s cubic-bezier(.2,.8,.3,1)!important}' +
+      ':root body .vx-lift.vx-lift{transform:scale(1.07)!important;transition:transform .18s cubic-bezier(.2,.8,.3,1)!important;' +
+      'z-index:5;position:relative}' +
+      // On the TV: no bottom tab bar or back-to-top button (the VxMovies menu and Back do those jobs),
+      // and none of the site's own focus boxes next to the red highlight.
+      'html[data-vx-tv] .mobile-nav-bar,html[data-vx-tv] .scroll-to-top-btn{display:none!important}' +
+      'html[data-vx-tv] :focus:not(.vx-focus),html[data-vx-tv] :focus-visible:not(.vx-focus){outline:none!important}';
     (document.head || document.documentElement).appendChild(s);
   }
 
@@ -168,8 +174,8 @@
   }
 
   function unmark(el) {
-    el.classList.remove('vx-focus', 'vx-lift', 'vx-soft');
-    if (el.__vxRing) { el.__vxRing.classList.remove('vx-focus'); el.__vxRing = null; }
+    el.classList.remove('vx-focus', 'vx-lift', 'vx-soft', 'vx-press');
+    if (el.__vxRing) { el.__vxRing.classList.remove('vx-focus', 'vx-ring'); el.__vxRing = null; }
     if (el.dataset.vxRound) { el.style.borderRadius = ''; delete el.dataset.vxRound; }
   }
 
@@ -178,11 +184,14 @@
     cur = el;
     css();
     var ring = poster(el);
-    if (ring) { el.__vxRing = ring; ring.classList.add('vx-focus'); el.classList.add('vx-lift'); }
+    if (ring) { el.__vxRing = ring; ring.classList.add('vx-focus', 'vx-ring'); el.classList.add('vx-lift'); }
     else {
       round(el);
       el.classList.add('vx-focus');
       if (getComputedStyle(el).borderTopLeftRadius === '0px') el.classList.add('vx-soft');
+      // Buttons and small things grow a little; wide rows and fields stay put.
+      var w = el.getBoundingClientRect().width;
+      if (w < innerWidth * 0.4 && !TYPED.test(el.tagName)) el.classList.add('vx-press');
     }
     try { el.focus({ preventScroll: true }); } catch (e) {}
     var horizontal = dir === 'left' || dir === 'right';
@@ -246,20 +255,24 @@
     return best.normal || best.fixed;
   }
 
-  // The tab bar pinned to the bottom of the screen: Left at the left edge jumps to it.
-  function tabBar(list) {
-    var bar = document.querySelector('.mobile-nav-bar');
-    var inBar = list.filter(function (c) {
-      return bar ? bar.contains(c.el) : isFixed(c.el) && c.r.top > innerHeight * 0.7;
-    });
-    if (!inBar.length) return null;
-    var here = location.pathname;
-    for (var i = 0; i < inBar.length; i++) {
-      var h = inBar[i].el.getAttribute('href');
-      if (h && (h === here || (h !== '/' && here.indexOf(h + '/') === 0))) return inBar[i].el;
+  // Near the end of an episode the player offers "Next Episode": highlight it, so one press of the
+  // middle button plays the next one.
+  function nextEpisode() {
+    var bs = document.querySelectorAll('button,a,[role=button]');
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i], t = (b.getAttribute('aria-label') || b.textContent || '').trim();
+      if (t.length < 30 && /^(play )?next episode$/i.test(t) && visible(b)) return b;
     }
-    return inBar[0].el;
+    return null;
   }
+  setInterval(function () {
+    if (!on || !player()) return;
+    var n = nextEpisode();
+    if (n && cur !== n) mark(n, 'down', true);
+  }, 1000);
+
+  css();
+  document.documentElement.setAttribute('data-vx-tv', '');
 
   window.__vxNav = {
     move: function (dir, repeating) {
@@ -288,10 +301,6 @@
         return 'scrolled';
       }
       var next = pick(list, dir);
-      if (!next && dir === 'left' && !isFixed(cur) && !repeating) {
-        var tab = tabBar(list);
-        if (tab) { mark(tab, 'left', false); return 'ok'; }
-      }
       if (next) { mark(next, dir, repeating); return 'ok'; }
       if (dir === 'up' || dir === 'down') {
         scrollBy({ top: (dir === 'up' ? -1 : 1) * innerHeight * 0.6, behavior: repeating ? 'auto' : 'smooth' });
@@ -306,6 +315,10 @@
       var idle = Date.now() - lastKey > IDLE;
       lastKey = Date.now();
       var video = player();
+      if (video) {
+        var n = nextEpisode();
+        if (n) { drop(); n.click(); return 'done'; }
+      }
       if (video && (idle || !alive())) { drop(); return 'toggle'; }
       if (video) wake(video);
       var el = alive();
@@ -341,6 +354,7 @@
 
     show: function (state) {
       on = state;
+      document.documentElement.toggleAttribute('data-vx-tv', on);
       if (!on) drop();
     }
   };
