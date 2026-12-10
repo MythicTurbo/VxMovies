@@ -114,8 +114,8 @@
       var box = el.getBoundingClientRect();
       if (box.bottom < -2 * innerHeight || box.top > 3 * innerHeight) continue;
       if (box.width < 6 || box.height < 6) continue;
-      // In the player, the picture itself and the seek bar aren't stops: left and right skip instead.
-      if (video && (el === video || /progress|seek|volume/i.test(String(el.className) + ' ' + (el.getAttribute('aria-label') || '')))) continue;
+      // In the player, the picture itself and the volume aren't stops; the seek bar is (Left and Right scrub it).
+      if (video && (el === video || (!isBar(el) && /progress|seek|volume/i.test(String(el.className) + ' ' + (el.getAttribute('aria-label') || ''))))) continue;
       // Clickable boxes with nothing in them (no words, label or picture) aren't worth stopping on.
       if (!/^(A|BUTTON|INPUT|SELECT|TEXTAREA|IFRAME|VIDEO)$/.test(el.tagName) && !el.textContent.trim() &&
           !el.getAttribute('aria-label') && !el.getAttribute('title') && !el.querySelector('img,svg,video,picture')) continue;
@@ -271,6 +271,129 @@
     if (n && cur !== n) mark(n, 'down', true);
   }, 1000);
 
+  /* ---------- the player, TV style (like Netflix, Prime Video and Disney+) ----------
+   * Watching: OK pauses and brings up the controls with Play/Pause picked. Left and Right scrub along
+   * the seek bar, showing the new time above it, and the jump happens a moment after you let go (or
+   * on OK); holding goes faster. Up and Down bring up the controls with the seek bar picked. Back while
+   * scrubbing puts the marker back. (Paused, the site shows the title and episode itself.) */
+  function seekBar() {
+    var b = document.querySelector('[aria-label="Seek Video"]');
+    if (!b) return null;
+    var r = b.getBoundingClientRect();
+    return r.width > 40 ? b : null;
+  }
+  // Not faded out along with the rest of the player's controls.
+  function onScreen(el) {
+    for (var p = el; p && p !== document.body; p = p.parentElement) {
+      var st = getComputedStyle(p);
+      if (st.visibility === 'hidden' || st.display === 'none' || parseFloat(st.opacity) < 0.1) return false;
+    }
+    return true;
+  }
+  function isBar(el) { return !!el && !!el.getAttribute && el.getAttribute('aria-label') === 'Seek Video'; }
+
+  function playButton() {
+    return candidates().filter(function (c) {
+      return /^(play|pause)$/i.test((c.el.getAttribute('aria-label') || c.el.textContent || '').trim());
+    }).map(function (c) { return c.el; })[0] || null;
+  }
+
+  function clockOf(s) {
+    s = Math.max(0, Math.floor(s || 0));
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (x < 10 ? '0' : '') + x;
+  }
+
+  function playerCss() {
+    if (document.getElementById('vx-tvp')) return;
+    var s = document.createElement('style');
+    s.id = 'vx-tvp';
+    s.textContent =
+      // The seek bar picked: no box around it, a knob on it instead (drawn below).
+      ':root body .vx-focus.vx-focus[aria-label="Seek Video"]{outline:none!important;box-shadow:none!important;scale:1!important}' +
+      '#vx-knob{position:fixed;z-index:2147483000;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#ff3d2e;' +
+      'border:3px solid #fff;box-shadow:0 0 18px 4px rgba(255,61,46,.6);pointer-events:none;transition:left .12s ease-out}' +
+      '#vx-tip{position:fixed;z-index:2147483000;transform:translate(-50%,-100%);padding:6px 14px;border-radius:10px;' +
+      'background:rgba(16,16,20,.92);border:1px solid rgba(255,255,255,.14);color:#fff;font:700 22px/1.2 system-ui,sans-serif;' +
+      'text-align:center;pointer-events:none;white-space:nowrap;font-variant-numeric:tabular-nums;transition:left .12s ease-out}' +
+      '#vx-tip small{display:block;font-size:13px;font-weight:600;color:#ff8a7f;margin-top:1px}';
+    (document.head || document.documentElement).appendChild(s);
+  }
+
+  var scrub = null; // { video, to, since, last, timer }
+  var knob = null, tip = null;
+
+  function scrubBy(video, dir, repeating) {
+    var now = Date.now();
+    if (!scrub || scrub.video !== video) scrub = { video: video, to: video.currentTime, since: now, last: 0 };
+    if (!repeating) scrub.since = now;
+    // Held down: one step every 180 ms, getting bigger the longer it's held.
+    if (repeating && now - scrub.last < 180) return;
+    scrub.last = now;
+    var held = now - scrub.since, step = held < 1200 ? 10 : held < 3500 ? 30 : 60;
+    var end = isFinite(video.duration) ? Math.max(0, video.duration - 1) : scrub.to + step;
+    scrub.to = Math.max(0, Math.min(end, scrub.to + (dir === 'left' ? -step : step)));
+    paintBar();
+    clearTimeout(scrub.timer);
+    scrub.timer = setTimeout(commit, 900);
+  }
+
+  function commit() {
+    if (!scrub) return;
+    clearTimeout(scrub.timer);
+    var s = scrub;
+    scrub = null;
+    try { s.video.currentTime = s.to; } catch (e) {}
+    lastKey = Date.now();
+    paintBar();
+  }
+
+  function cancelScrub() {
+    if (!scrub) return;
+    clearTimeout(scrub.timer);
+    scrub = null;
+    paintBar();
+  }
+
+  // The knob on the seek bar (where you are, or where you're scrubbing to) and the time above it.
+  function paintBar() {
+    var bar = seekBar(), video = player();
+    var show = on && video && isFinite(video.duration) && video.duration > 0 && (scrub || (bar && isBar(cur) && alive() && onScreen(bar)));
+    if (!show) {
+      if (knob) { knob.remove(); knob = null; }
+      if (tip) { tip.remove(); tip = null; }
+      return;
+    }
+    playerCss();
+    if (scrub) wake(video);
+    // No bar on screen (yet): just the time, low in the middle.
+    if (!bar) {
+      if (knob) { knob.remove(); knob = null; }
+      return drawTip(video, innerWidth / 2, innerHeight - 70);
+    }
+    if (scrub && !isBar(cur)) mark(bar, 'right', true);
+    var r = bar.getBoundingClientRect(), at = scrub ? scrub.to : video.currentTime;
+    var x = r.left + r.width * Math.max(0, Math.min(1, at / video.duration)), y = r.top + r.height / 2;
+    if (!knob) { knob = document.createElement('div'); knob.id = 'vx-knob'; document.body.appendChild(knob); }
+    knob.style.left = x + 'px';
+    knob.style.top = y + 'px';
+    drawTip(video, x, r.top - 8);
+  }
+
+  // The time being scrubbed to, with how far that is from now.
+  function drawTip(video, x, y) {
+    if (!scrub) { if (tip) { tip.remove(); tip = null; } return; }
+    if (!tip) { tip = document.createElement('div'); tip.id = 'vx-tip'; document.body.appendChild(tip); }
+    var d = scrub.to - video.currentTime;
+    tip.textContent = clockOf(scrub.to);
+    var small = document.createElement('small');
+    small.textContent = (d < 0 ? '-' : '+') + clockOf(Math.abs(d));
+    tip.appendChild(small);
+    tip.style.left = Math.max(70, Math.min(innerWidth - 70, x)) + 'px';
+    tip.style.top = y + 'px';
+  }
+  setInterval(paintBar, 250);
+
   css();
   document.documentElement.setAttribute('data-vx-tv', '');
 
@@ -281,15 +404,28 @@
       lastKey = now;
       var video = player();
       if (video) {
-        // Watching: left/right skip, up/down bring up the controls with Play/Pause highlighted.
+        var bar = seekBar(), sideways = dir === 'left' || dir === 'right';
+        // Watching, or on the seek bar: Left and Right scrub.
+        if (sideways && (scrub || isBar(alive()) || (idle || !alive()))) {
+          // The site takes its controls away when they fade and rebuilds them a moment after a
+          // touch, so the bar may not be there yet: paintBar() picks it once it is.
+          wake(video);
+          if (bar && !isBar(cur)) mark(bar, dir, true);
+          scrubBy(video, dir, repeating);
+          return 'ok';
+        }
+        if (scrub) commit();
+        // Watching: any other press brings up the controls, with the seek bar picked
+        // (or Play/Pause, coming back from the paused screen).
         if (idle || !alive()) {
           drop();
-          if (dir === 'left' || dir === 'right') return dir === 'left' ? 'seek-' : 'seek+';
           wake(video);
-          var pp = candidates().filter(function (c) {
-            return /^(play|pause)$/i.test((c.el.getAttribute('aria-label') || c.el.textContent || '').trim());
-          })[0];
-          if (pp) { mark(pp.el, dir, false); return 'ok'; }
+          // A moment for the site to put its controls back.
+          setTimeout(function () {
+            var first = seekBar() || playButton();
+            if (first) { mark(first, dir, false); paintBar(); }
+          }, 90);
+          return 'ok';
         }
         wake(video);
       }
@@ -316,10 +452,18 @@
       lastKey = Date.now();
       var video = player();
       if (video) {
+        // Scrubbing: OK jumps there now.
+        if (scrub) { commit(); return 'done'; }
         var n = nextEpisode();
         if (n) { drop(); n.click(); return 'done'; }
       }
-      if (video && (idle || !alive())) { drop(); return 'toggle'; }
+      // Watching (or on the seek bar): OK pauses or plays, and the controls come up on Play/Pause.
+      if (video && (idle || !alive() || isBar(cur))) {
+        drop();
+        wake(video);
+        setTimeout(function () { wake(video); var p = playButton(); if (p) mark(p, 'down', false); }, 120);
+        return 'toggle';
+      }
       if (video) wake(video);
       var el = alive();
       if (!el) { var s = start(candidates()); if (s) mark(s, 'down', false); return 'none'; }
@@ -334,6 +478,8 @@
     // Back: close an open pop-up, or put the player's controls away, before leaving the page.
     back: function () {
       if (!on) return 'no';
+      // Scrubbing: Back puts the marker back where you were.
+      if (scrub) { cancelScrub(); lastKey = Date.now(); return 'handled'; }
       if (scope() !== document) {
         ['keydown', 'keyup'].forEach(function (t) {
           document.dispatchEvent(new KeyboardEvent(t, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
